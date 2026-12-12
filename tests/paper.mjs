@@ -1,3 +1,4 @@
+import { t, languageTag } from '../locale.js';
 // node --experimental-loader ./tests/three-loader.mjs tests/paper.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ const arms=Object.fromEntries(['L','R'].map(s=>[s,new Arm(assets,s)]));
 const G={owned:['cement'],wall:'cement',arms:{},cleared:false};
 let saved=0,disposed=0,hints=0;
 const noop=()=>{};
-const env={G,arms,WALLS,mode:'shop',round:{},chain:[],hitstop:0,rush:0,cam:{},endingTimer:0,
+const env={G,arms,WALLS,t,mode:'shop',round:{},chain:[],hitstop:0,rush:0,cam:{},endingTimer:0,
   resetArmMotion:noop,cancelAllInputs:noop,save(){saved++;},saveFree(){saved++;},skillFx:{clear:noop,setSkill:noop},fx:{bindWall:noop,persist:noop},
   sfx:{unlock:noop,play:noop,ambience:noop},wall:null,scene:{},renderer:{},WALL_D:1,ANAT:{},fists:{},lightPool:{},camera:{},SKILL_OF:{},
   ui:{hud:noop,hidePanels:noop,showShop:noop,hideEnding:noop,endure:noop},document:{body:{classList:{add:noop,remove:noop}}},clearTimeout:noop,
@@ -46,8 +47,8 @@ class Element {
   setAttribute(k,v){this.attrs[k]=v;}addEventListener(k,f){this.listeners[k]=f;}
 }
 const elements=new Map();const $=s=>{if(!elements.has(s))elements.set(s,new Element());return elements.get(s);};
-const uis=fs.readFileSync(new URL('../ui.js',import.meta.url),'utf8').replace(/^import .*\n/m,'').replace('export class UI','class UI');
-const UI=new Function('document','matchMedia','window','fistDent',uis+'\nreturn UI;')({querySelector:$,createElement:()=>new Element()},()=>({matches:false}),{},()=>'<svg></svg>');
+const uis=fs.readFileSync(new URL('../ui.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'').replace('export class UI','class UI');
+const UI=new Function('document','matchMedia','window','t','languageTag','fistDent',uis+'\nreturn UI;')({querySelector:$,createElement:()=>new Element()},()=>({matches:false}),{},t,languageTag,()=>'<svg></svg>');
 const ui=Object.create(UI.prototype);ui.G=G;ui.WALLS=WALLS;ui.A={...A,goal:()=>({kind:'wall',wall:WALLS.at(-1),from:0,to:100,endure:0}),nextWall:()=>WALLS.at(-1)};
 ui.el=Object.fromEntries(['hud','wallName','endure','handBtn','handMenu','wallMenu','playWalls'].map(k=>[k,$('#'+k)]));
 const hasPaper=list=>list.children.some(c=>c.innerHTML.includes(WALLS.at(-1).name));

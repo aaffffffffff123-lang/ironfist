@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 // 철권 — 모아치기 기술. 벽마다 하나씩 붙어 있고, 벽을 새로 사면 그 벽의 기술을 쓴다.
 // 원칙: 아무리 화려해도 벽에는 피·살점 말고 아무 흔적도 남지 않는다. 화려해질수록 내 손만 더 망가진다.
 import * as THREE from 'three';
@@ -13,14 +14,14 @@ const V = () => new THREE.Vector3();
 // ------------------------------------------------------------------ 기술 정의
 // kind: 모아친 주먹(살)에 남는 상처 성격 — 벽 성격 위에 덧붙는다
 export const SKILLS = [
-  { id: 'shock', wall: 'cement', name: '충격파' },
-  { id: 'sonic', wall: 'gravel', name: '음속 돌파', kind: { abr: 0.75 } },
-  { id: 'barrage', wall: 'glass', name: '잔상 연타' },
-  { id: 'twist', wall: 'nails', name: '회오리', kind: { fractBoost: 0.07 } },
-  { id: 'frost', wall: 'freezer', name: '냉기', kind: { frost: 0.78 } },
-  { id: 'fire', wall: 'hotplate', name: '화염', kind: { burn: 1.0 } },
-  { id: 'bolt', wall: 'electric', name: '번개', kind: { elec: 1.0 } },
-  { id: 'final', wall: 'spikes', name: '대폭발', kind: { burn: 0.85, elec: 0.75, abr: 0.5, fractBoost: 0.06 } },
+  { id: 'shock', wall: 'cement', get name() { return t('shock'); } },
+  { id: 'sonic', wall: 'gravel', get name() { return t('sonic'); }, kind: { abr: 0.75 } },
+  { id: 'barrage', wall: 'glass', get name() { return t('barrage'); } },
+  { id: 'twist', wall: 'nails', get name() { return t('twist'); }, kind: { fractBoost: 0.07 } },
+  { id: 'frost', wall: 'freezer', get name() { return t('frost'); }, kind: { frost: 0.78 } },
+  { id: 'fire', wall: 'hotplate', get name() { return t('fire'); }, kind: { burn: 1.0 } },
+  { id: 'bolt', wall: 'electric', get name() { return t('bolt'); }, kind: { elec: 1.0 } },
+  { id: 'final', wall: 'spikes', get name() { return t('final'); }, kind: { burn: 0.85, elec: 0.75, abr: 0.5, fractBoost: 0.06 } },
 ];
 export const SKILL_OF = Object.fromEntries(SKILLS.map((s) => [s.wall, s]));
 

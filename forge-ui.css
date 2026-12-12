@@ -335,3 +335,25 @@
   #boot .bar i, #endureBox.full #endureFill, #endureBox.flash, #sArms.shake, #title.intro .logo, #title.intro::after, #title.breach .logo, #title.breach::after, .sheet.mounting, .arm.mounting, .arm.mounting .fistDent, .arm.mounting .armBtns::after { animation: none; }
   .arm.mounting .armBtns::after { display: none; }
 }
+
+#languageButton, #languageDialog {
+  color: var(--forge-text); background: var(--forge-panel); border: 1px solid #85908b; font: inherit;
+}
+#languageButton {
+  position: fixed; z-index: 61; top: calc(6px + env(safe-area-inset-top)); left: calc(50px + env(safe-area-inset-left));
+  min-height: 40px; padding: 0 11px; font-size: 13px; font-weight: 700; border-radius: 3px; cursor: pointer;
+}
+#languageButton::after { content: ' ▾'; color: #dec394; }
+#languageDialog { width: min(290px, 88vw); padding: 20px; border-radius: 4px; box-shadow: 0 12px 48px #0009; }
+#languageDialog::backdrop { background: rgb(5 8 10 / .65); }
+#languageDialog label { display: block; margin-bottom: 10px; font-weight: 700; }
+#languageDialog select, #languageDialog button { width: 100%; min-height: 44px; font: inherit; }
+#languageDialog select { padding: 8px; }
+#languageDialog button { margin-top: 14px; }
+#logoText { display: block; margin-top: 3px; color: #ead8be; font: 800 clamp(15px, 3.5vw, 24px)/1.15 system-ui,sans-serif; letter-spacing: .04em; text-align: center; }
+#logoText[hidden] { display: none; }
+#hint { width: max-content; max-width: 90vw; white-space: normal; text-align: center; }
+@media (max-width: 380px) {
+  #endureBox .bar { width: clamp(38px, calc(100vw - 270px), 78px); }
+  .goalHead { flex-wrap: wrap; }
+}

@@ -1,7 +1,8 @@
 // 철권 — 화면(제목·HUD·결과·다음 판 준비)
-import { fistDent } from './fist-dent.js?v=1';
+import { fistDent } from './fist-dent.js?v=2';
+import { t, languageTag } from './locale.js';
 const $ = (s, r = document) => r.querySelector(s);
-const fmt = (n) => Math.round(n).toLocaleString('ko-KR');
+const fmt = (n) => Math.round(n).toLocaleString(languageTag());
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 // 막대 길이. jump면 움직이는 모습 없이 바로
 function setBar(el, k, jump) {
@@ -44,7 +45,7 @@ export class UI {
       // 브라우저가 소리를 허용한 첫 입력에서 로고를 한 번 찍어 누른 뒤 들어간다.
       this._titleTimer = setTimeout(() => this.A.start(), 330);
     });
-    $('#btnNew').addEventListener('click', () => { if (confirm('처음부터 다시?')) this.A.newGame(); });
+    $('#btnNew').addEventListener('click', () => { if (confirm(t('confirmRestart'))) this.A.newGame(); });
     this.el.sound.addEventListener('click', (e) => { e.stopPropagation(); const on = this.A.isMuted(); this.A.toggleSound(on); this.syncSound(); });
     $('#btnNext').addEventListener('click', () => {
       if (this.A.canStart()) this.A.start();
@@ -80,14 +81,34 @@ export class UI {
     });
     // 끝 화면
     $('#btnFree').addEventListener('click', () => this.A.free());
-    $('#btnRestart').addEventListener('click', () => { if (confirm('처음부터 다시?')) this.A.newGame(); });
+    $('#btnRestart').addEventListener('click', () => { if (confirm(t('confirmRestart'))) this.A.newGame(); });
     this.syncSound();
-    $('#ctrlHint').textContent = touch ? '화면 왼쪽·오른쪽으로 양손을 친다.\n짧게 누르면 한 대. 길게 눌렀다 떼면 세게.' : 'F · J / 마우스 왼쪽·오른쪽\n짧게 누르면 한 대. 길게 눌렀다 떼면 세게.';
+    window.addEventListener('ironfist-language', () => this.refreshLanguage());
+    this.refreshLanguage();
+  }
+  refreshLanguage() {
+    $('#ctrlHint').textContent = t(touch ? 'touchControls' : 'keyControls');
+    $('#btnStart').textContent = t(this.isFresh() ? 'start' : 'continue');
+    const summary = $('#wallPicker summary');
+    summary.dataset.change = t('change');
+    summary.dataset.collapse = t('collapse');
+    const wall = this.WALLS.find(w => w.id === this.G.wall);
+    this.el.wallName.textContent = wall?.name || '';
+    if (this.el.wallMenu.classList.contains('show')) this.renderPlayWalls();
+    if (this.el.handMenu.classList.contains('show')) this.renderHandStates();
+    if (this.el.shop.classList.contains('show') && this.lastRound) {
+      this.renderRound(this.lastRound);
+      this.renderShop();
+    }
+    if (this.hintKey && this.el.hint.classList.contains('show')) this.el.hint.textContent = t(this.hintKey);
+  }
+  isFresh() {
+    return !this.hadSave || (this.G.stats.rounds === 0 && !(this.G.endure > 0));
   }
   syncSound() { this.el.sound.classList.toggle('off', this.A.isMuted()); }
   ready() {
-    const fresh = !this.hadSave || (this.G.stats.rounds === 0 && !(this.G.endure > 0));
-    $('#btnStart').textContent = fresh ? '시작' : '계속';
+    const fresh = this.isFresh();
+    $('#btnStart').textContent = fresh ? t('start') : t('continue');
     $('#btnNew').style.display = fresh ? 'none' : '';
     this.el.title.inert = false;
     this.el.title.setAttribute('aria-hidden', 'false');
@@ -125,14 +146,17 @@ export class UI {
   openHands() {
     if (this.G.wall === 'paper') return;
     this.closePlayWalls();
+    this.renderHandStates();
+    this.el.handMenu.classList.add('show');
+    this.el.handMenu.setAttribute('aria-hidden', 'false');
+    this.el.handBtn.setAttribute('aria-expanded', 'true');
+  }
+  renderHandStates() {
     for (const row of this.el.handMenu.querySelectorAll('[data-side]')) {
       const s = row.dataset.side;
       const st = row.querySelector('small');
       if (st && s !== 'both') st.textContent = this.A.handState(s);
     }
-    this.el.handMenu.classList.add('show');
-    this.el.handMenu.setAttribute('aria-hidden', 'false');
-    this.el.handBtn.setAttribute('aria-expanded', 'true');
   }
   closeHands() {
     this.el.handMenu.classList.remove('show');
@@ -204,15 +228,10 @@ export class UI {
     return k;
   }
   hint(id) {
-    const txt = {
-      pinned: '같은 쪽을 한 번 터치',
-      free: '벽 · 손은 위에서 마음대로 바꿀 수 있음',
-      freeHands: '새 손은 오른쪽 위 손 바꾸기에서',
-    }[id];
-    if (!txt) return;
-    this.say(txt);
+    if (!['pinned', 'free', 'freeHands'].includes(id)) return;
+    this.hintKey = id;
+    this.say(t(id));
   }
-  // 아래쪽에 한 줄 안내
   say(txt, ms = 3800) {
     const h = this.el.hint;
     h.classList.remove('top');
@@ -223,26 +242,8 @@ export class UI {
   showShop(round) {
     this.hud(false);
     const s = this.el.shop;
-    $('#rEarned').textContent = '+' + fmt(round.endured || 0);
-    // 이어하기로 바로 준비 화면에 왔으면(친 판이 없으면) 이번 판 줄은 숨김
-    $('.res').hidden = !(round.endured > 0 || round.punches > 0);
-    // 이번 판으로 벽이 열렸거나 새 손이 생겼으면 맨 위에 알림
-    const op = $('#opened');
-    const w = round.opened ? this.WALLS.find((x) => x.id === round.opened) : null;
-    if (w) {
-      $('#openedSw').style.background = SWATCH[w.id];
-      $('#openedSw').style.display = '';
-      $('#openedTitle').textContent = w.paper ? '마지막' : '열림';
-      $('#openedName').textContent = w.name;
-      $('#openedNote').textContent = w.paper ? '맨주먹으로 시작' : '';
-      op.hidden = false;
-    } else if (round.fresh) {
-      $('#openedSw').style.display = 'none';
-      $('#openedTitle').textContent = '새 손';
-      $('#openedName').textContent = '';
-      $('#openedNote').textContent = '';
-      op.hidden = false;
-    } else op.hidden = true;
+    this.lastRound = round;
+    this.renderRound(round);
     clearTimeout(this._ht);
     this.el.hint.classList.remove('show', 'top');
     $('#wallPicker').open = false;
@@ -252,14 +253,36 @@ export class UI {
     s.classList.add('show');
     $('.shopBody').scrollTop = 0;
   }
+  renderRound(round) {
+    $('#rEarned').textContent = '+' + fmt(round.endured || 0);
+    // 이어하기로 바로 준비 화면에 왔으면(친 판이 없으면) 이번 판 줄은 숨김
+    $('.res').hidden = !(round.endured > 0 || round.punches > 0);
+    // 이번 판으로 벽이 열렸거나 새 손이 생겼으면 맨 위에 알림
+    const op = $('#opened');
+    const w = round.opened ? this.WALLS.find((x) => x.id === round.opened) : null;
+    if (w) {
+      $('#openedSw').style.background = SWATCH[w.id];
+      $('#openedSw').style.display = '';
+      $('#openedTitle').textContent = w.paper ? t('last') : t('unlocked');
+      $('#openedName').textContent = w.name;
+      $('#openedNote').textContent = w.paper ? t('startBare') : '';
+      op.hidden = false;
+    } else if (round.fresh) {
+      $('#openedSw').style.display = 'none';
+      $('#openedTitle').textContent = t('freshHands');
+      $('#openedName').textContent = '';
+      $('#openedNote').textContent = '';
+      op.hidden = false;
+    } else op.hidden = true;
+  }
   renderShop() {
     const G = this.G, A = this.A;
     // 다음 목표까지 막대
     const g = A.goal();
     const k = Math.max(0, Math.min(1, (g.endure - g.from) / Math.max(1, g.to - g.from)));
-    $('#goalLabel').textContent = g.kind === 'wall' ? (g.wall.paper ? '' : '다음') : '새 손까지';
+    $('#goalLabel').textContent = g.kind === 'wall' ? (g.wall.paper ? '' : t('next')) : t('untilHands');
     $('#goalName').textContent = g.kind === 'wall' && !g.wall.paper ? g.wall.name : '';
-    $('#goalLeft').textContent = k >= 1 ? '' : `참을성 ${fmt(g.to - g.endure)} 모자람`;
+    $('#goalLeft').textContent = k >= 1 ? '' : t('shortfall', fmt(g.to - g.endure));
     const key = g.kind + ':' + g.from;
     setBar($('#goalFill'), k, key !== this._shopKey);
     this._shopKey = key;
@@ -269,16 +292,17 @@ export class UI {
     // 팔마다 직접 철권을 장착한다(공짜)
     const arms = $('#sArms');
     for (const side of ['L', 'R']) {
-      const info = A.armInfo(side), label = side === 'L' ? '왼팔' : '오른팔';
+      const info = A.armInfo(side), label = side === 'L' ? t('left') : t('right');
       const state = info.scrap ? 'scrap' : info.fist ? 'flesh' : 'empty';
       const previous = arms.querySelector(`[data-side="${side}"]`);
-      if (previous?.dataset.state === state) continue;
+      if (previous?.dataset.state === state && previous.dataset.lang === languageTag()) continue;
       const card = document.createElement('div');
       card.dataset.state = state;
+      card.dataset.lang = languageTag();
       card.className = 'arm' + (info.fist ? ' ready' : '');
       card.dataset.side = side;
-      const primary = info.scrap ? fistDent(side) : info.fist ? '<span class="fleshReady">맨손</span>' :
-        `<button class="btn sub" data-act="scrap" aria-label="${label} 철권 장착"><span>철권 장착</span></button>`;
+      const primary = info.scrap ? fistDent(side) : info.fist ? `<span class="fleshReady">${t('bare')}</span>` :
+        `<button class="btn sub" data-act="scrap" aria-label="${t('fitSide', label)}"><span>${t('fit')}</span></button>`;
       card.innerHTML = `<div class="armHead"><b>${label}</b></div><div class="armBtns">${primary}</div>`;
       card.querySelector('[data-act=scrap]')?.addEventListener('click', () => {
         const kind = A.scrap(side);
@@ -293,7 +317,7 @@ export class UI {
     const selected = this.WALLS.find((w) => w.id === G.wall);
     $('#wallPicker').hidden = false;
     $('#sWallName').textContent = selected ? selected.name : '';
-    $('#sWallMult').textContent = selected?.paper ? '맨주먹으로 시작' : '';
+    $('#sWallMult').textContent = selected?.paper ? t('startBare') : '';
     const next = A.nextWall ? A.nextWall() : null;
     const list = $('#sWalls'); list.innerHTML = '';
     for (const w of this.WALLS) {
@@ -303,8 +327,8 @@ export class UI {
       const row = document.createElement('button');
       row.className = 'wall' + (cur ? ' cur' : '') + (owned ? ' owned' : ' locked');
       row.disabled = cur || !owned;
-      const right = cur ? '<i>선택됨</i>' : owned ? '<i class="o">선택</i>' : '<em>잠김</em>';
-      const note = isNext ? `참을성 ${fmt(Math.max(0, g.to - g.endure))} 모자람` : '';
+      const right = cur ? `<i>${t('selected')}</i>` : owned ? `<i class="o">${t('select')}</i>` : `<em>${t('locked')}</em>`;
+      const note = isNext ? t('shortfall', fmt(Math.max(0, g.to - g.endure))) : '';
       row.innerHTML = `<span class="sw" style="background:${SWATCH[w.id]}"></span>
         <span class="wt"><b>${w.name}</b></span>
         <span class="wp">${right}${note ? '<small>' + note + '</small>' : ''}</span>`;
@@ -317,7 +341,7 @@ export class UI {
     }
     const btn = $('#btnNext');
     btn.disabled = !A.canStart();
-    btn.textContent = '시작';
+    btn.textContent = t('start');
   }
   mountImpact(side) {
     const card = $(`.arm[data-side="${side}"]`), sheet = $('.sheet');
@@ -332,5 +356,5 @@ export class UI {
     this._sheetMountTimer = setTimeout(() => sheet.classList.remove('mounting'), 760);
   }
   deny() { const c = $('#sArms'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
-  toast(t) { const h = this.el.hint; h.textContent = t; h.classList.add('show', 'top'); clearTimeout(this._ht); this._ht = setTimeout(() => h.classList.remove('show', 'top'), 2400); }
+  toast(t) { this.hintKey = null; const h = this.el.hint; h.textContent = t; h.classList.add('show', 'top'); clearTimeout(this._ht); this._ht = setTimeout(() => h.classList.remove('show', 'top'), 2400); }
 }

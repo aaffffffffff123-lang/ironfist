@@ -1,3 +1,4 @@
+import { t, showLoadError } from './locale.js';
 // 철권 — 메인
 import * as THREE from 'three';
 import { RoomEnvironment } from './room-env.js';
@@ -1045,7 +1046,10 @@ function pressSide(side) {
   sfx.unlock();
   if (mode === 'play') fists[side].press(time);
 }
+const languageDialog = document.getElementById('languageDialog');
+document.getElementById('languageButton').addEventListener('click', cancelAllInputs);
 window.addEventListener('keydown', (e) => {
+  if (languageDialog.open || e.target?.matches?.('select')) return;
   const side = KEY_SIDE.get(e.code);
   if (!side) return;
   e.preventDefault();
@@ -1150,7 +1154,7 @@ function adaptRes(raw) {
 }
 function frame(nowMs) {
   requestAnimationFrame(frame);
-  if (manual) { last = nowMs; return; }
+  if (manual || languageDialog.open) { last = nowMs; return; }
   const raw = Math.max(0, (nowMs - last) / 1000);
   adaptRes(raw);
   last = nowMs;
@@ -1295,17 +1299,13 @@ async function boot() {
   requestAnimationFrame(frame);
   ui.ready();
   // 숨은 실제 게임 그래픽 시안: 기본 주소와 저장 데이터에는 영향을 주지 않는다.
-  const previewOptions = [
-    ['base', '기본형 · 비교'], ['wire', '철사 파마'], ['hand', '철근 가짜손'],
-    ['umbrella', '우산 뼈다귀'], ['canchain', '깡통 팔'],
-    ['cutlery', '급식 울버린'],
-  ];
+  const previewOptions = ['base', 'wire', 'hand', 'umbrella', 'canchain', 'cutlery'];
   const scrapPreview = QS.get('scrapPreview');
-  let previewIndex = previewOptions.findIndex(([id]) => id === scrapPreview);
+  let previewIndex = previewOptions.indexOf(scrapPreview);
   if (previewIndex >= 0) {
     const mountPreview = (index) => {
       previewIndex = (index + previewOptions.length) % previewOptions.length;
-      const kind = previewOptions[previewIndex][0];
+      const kind = previewOptions[previewIndex];
       const q = new URLSearchParams(location.search); q.set('scrapPreview', kind);
       history.replaceState(null, '', `${location.pathname}?${q}`);
       const a = arms.L;
@@ -1325,7 +1325,8 @@ async function boot() {
     posePreview();
 
     const nav = document.createElement('div');
-    nav.setAttribute('aria-label', '철권 시안 선택');
+    nav.dataset.label = 'preview';
+    nav.setAttribute('aria-label', t('preview'));
     Object.assign(nav.style, {
       position: 'fixed', left: '50%', bottom: 'max(14px, env(safe-area-inset-bottom))',
       transform: 'translateX(-50%)', zIndex: '55', display: 'flex', alignItems: 'center',
@@ -1334,10 +1335,11 @@ async function boot() {
     });
     const prev = document.createElement('button'), next = document.createElement('button'), select = document.createElement('select');
     prev.type = next.type = 'button'; prev.textContent = '‹'; next.textContent = '›';
-    for (const [id, name] of previewOptions) {
-      const op = document.createElement('option'); op.value = id; op.textContent = name; select.appendChild(op);
+    for (const [el, key] of [[prev, 'previous'], [next, 'nextDesign'], [select, 'preview']]) { el.dataset.label = key; el.setAttribute('aria-label', t(key)); }
+    for (const id of previewOptions) {
+      const op = document.createElement('option'); op.value = id; op.dataset.msg = id; op.textContent = t(id); select.appendChild(op);
     }
-    select.value = previewOptions[previewIndex][0];
+    select.value = previewOptions[previewIndex];
     for (const b of [prev, next]) Object.assign(b.style, {
       flex: '0 0 48px', height: '46px', border: '1px solid #9f7650', borderRadius: '8px',
       color: '#f1d0a4', background: '#33251d', fontSize: '30px', lineHeight: '1', fontWeight: '800',
@@ -1346,10 +1348,10 @@ async function boot() {
       minWidth: '0', flex: '1 1 auto', height: '46px', border: '1px solid #9f7650', borderRadius: '8px',
       color: '#f6e5cf', background: '#211915', padding: '0 12px', fontSize: '15px', fontWeight: '800',
     });
-    const choose = (index) => { mountPreview(index); select.value = previewOptions[previewIndex][0]; posePreview(); };
+    const choose = (index) => { mountPreview(index); select.value = previewOptions[previewIndex]; posePreview(); };
     prev.addEventListener('click', () => choose(previewIndex - 1));
     next.addEventListener('click', () => choose(previewIndex + 1));
-    select.addEventListener('change', () => choose(previewOptions.findIndex(([id]) => id === select.value)));
+    select.addEventListener('change', () => choose(previewOptions.indexOf(select.value)));
     nav.addEventListener('pointerdown', (e) => e.stopPropagation());
     nav.addEventListener('pointerup', (e) => e.stopPropagation());
     nav.append(prev, select, next); document.body.appendChild(nav);
@@ -1497,7 +1499,7 @@ const actions = {
     return true;
   },
   // 팔 상태 한 단어(손 바꾸기 창)
-  handState(s) { const a = arms[s]; if (a.scrap && a.scrap.lumpHP > 0) return '철권'; if (a.I < 0.5) return a.I < 0.004 ? '맨손' : '다친 손'; return '손 없음'; },
+  handState(s) { const a = arms[s]; if (a.scrap && a.scrap.lumpHP > 0) return t('iron'); if (a.I < 0.5) return a.I < 0.004 ? t('bare') : t('injured'); return t('missing'); },
   // 철권은 공짜 — 박살나면 또 장착함
   scrap(side) {
     if (G.wall === 'paper') return false;
@@ -1532,6 +1534,6 @@ function tick(dt, n = 1, draw = true) {
 }
 window.__cg = { tick, setManual(v) { manual = v; }, G, arms, fists, get wall() { return wall; }, actions, setWall, press: pressSide, get mode() { return mode; }, set mode(v) { mode = v; }, step, newRound, get round() { return round; }, addEndure, goal, familiarity, freshHands, OPEN_SPAN, HANDS_SPAN, poses, camera, scene, renderer, set freeCam(v) { freeCam = v ? { p: new THREE.Vector3(...v.p), t: new THREE.Vector3(...v.t) } : null; }, THREE, SEG, get ANAT() { return ANAT; }, get fx() { return fx; }, get sfx() { return sfx; }, cam, get hitstop() { return hitstop; }, get skillFx() { return skillFx; }, get time() { return time; } };
 
-boot().catch((e) => { console.error(e); const el = $('#err'); if (el) { el.textContent = '불러오기 실패: ' + e.message; el.style.display = 'block'; } });
+boot().catch(showLoadError);
 
 

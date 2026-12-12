@@ -145,8 +145,8 @@ body.playing #sound{display:none}
 .wallPicker{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
 .wallPicker summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;min-height:36px}
 .wallPicker summary::-webkit-details-marker{display:none}
-.wallPicker summary::after{content:'변경 ▾';font-size:12px;color:var(--ink2);white-space:nowrap;margin-left:auto}
-.wallPicker[open] summary::after{content:'접기 ▴'}
+.wallPicker summary::after{content:attr(data-change);font-size:12px;color:var(--ink2);white-space:nowrap;margin-left:auto}
+.wallPicker[open] summary::after{content:attr(data-collapse)}
 .wallPicker summary>span{display:flex;flex-direction:column;gap:3px}
 .wallPicker summary b{font-size:14px}
 .wallPicker summary small{font-size:12px;color:var(--ink2)}
@@ -195,12 +195,18 @@ body.playing #sound{display:none}
 @media (max-width:560px){#wallName{top:calc(54px + env(safe-area-inset-top));max-width:80vw}.playWallPanel,.handPanel{top:calc(98px + env(safe-area-inset-top))}}
 @media (max-width:380px){.shopBody{padding:16px 12px}.next{padding-left:12px;padding-right:12px}.arm{padding:10px 7px}.wall .sw{display:none}#endureBox .bar{width:78px}}
 </style>
-<link rel="stylesheet" href="forge-ui.css?v=9">
+<link rel="stylesheet" href="forge-ui.css?v=10">
 </head>
 <body>
 <canvas id="c"></canvas>
+<button id="languageButton" type="button" aria-label="언어" aria-haspopup="dialog" aria-controls="languageDialog">한국어</button>
+<dialog id="languageDialog" aria-labelledby="languageLabel">
+  <label id="languageLabel" for="languagePicker" data-msg="language">언어</label>
+  <select id="languagePicker"><option value="auto">자동</option></select>
+  <button id="languageReturn" type="button" class="btn" data-msg="back">돌아가기</button>
+</dialog>
 
-<a id="arcadeFace" href="https://aaffffffffff123-lang.github.io/arcade/" target="_top" aria-label="혐규오락실 — 다른 게임 하러 가기" title="혐규오락실">
+<a id="arcadeFace" href="https://aaffffffffff123-lang.github.io/arcade/" target="_top" data-label="arcadeLink" aria-label="혐규오락실 — 다른 게임 하러 가기" title="혐규오락실">
   <svg viewBox="0 0 48 48" aria-hidden="true">
     <path d="M24.00 2.84 C27.19 2.93 30.48 3.49 33.44 4.70 C36.39 5.91 39.79 7.65 41.72 10.08 C43.64 12.51 44.41 16.18 44.97 19.28 C45.53 22.39 45.73 25.72 45.08 28.74 C44.42 31.76 43.07 35.11 41.06 37.40 C39.05 39.69 35.87 41.15 33.03 42.47 C30.19 43.79 27.09 45.14 24.00 45.31 C20.91 45.47 17.40 44.72 14.49 43.46 C11.58 42.19 8.30 40.21 6.54 37.72 C4.78 35.22 4.45 31.57 3.93 28.51 C3.41 25.45 2.76 22.23 3.42 19.37 C4.08 16.52 6.10 13.90 7.91 11.36 C9.72 8.82 11.61 5.56 14.29 4.14 C16.97 2.72 20.81 2.75 24.00 2.84 Z" fill="#221D1F"/>
     <g stroke="#EFF1EC" stroke-width="2.2" stroke-linecap="round" fill="none">
@@ -211,57 +217,57 @@ body.playing #sound{display:none}
   </svg>
 </a>
 
-<button id="sound" aria-label="소리 켜기/끄기">
+<button id="sound" data-label="sound" aria-label="소리 켜기/끄기">
   <svg class="w" viewBox="0 0 24 24" fill="none" stroke="#1b1a19" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#1b1a19"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
   <svg class="x" viewBox="0 0 24 24" fill="none" stroke="#1b1a19" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#1b1a19"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
 </button>
 
 <section id="title" aria-hidden="true" inert>
-  <h1 class="logo"><img src="title-logo.webp?v=forge1" alt="鉄拳" width="1400" height="700" draggable="false" fetchpriority="high"></h1>
+  <h1 class="logo"><img src="title-logo.webp?v=forge1" alt="鉄拳" width="1400" height="700" draggable="false" fetchpriority="high"><span id="logoText" data-msg="title" aria-hidden="true" hidden></span></h1>
   <div class="tbtns">
     <button class="btn" id="btnStart">시작</button>
-    <button class="btn ghost" id="btnNew">처음부터</button>
+    <button class="btn ghost" id="btnNew" data-msg="restart">처음부터</button>
   </div>
   <div id="ctrlHint"></div>
 </section>
 
 <div id="hud" aria-hidden="true">
   <button id="wallName" type="button" aria-expanded="false" aria-controls="playWallMenu" disabled></button>
-  <div id="playWallMenu" aria-hidden="true"><div class="playWallPanel" role="dialog" aria-label="벽 변경"><div id="playWalls"></div></div></div>
-  <div id="endureBox" role="progressbar" aria-label="참을성" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="lbl">참을성</span><span class="bar"><i id="endureFill"></i></span></div>
-  <button id="handBtn" type="button" aria-expanded="false" aria-controls="handMenu" hidden disabled>손 바꾸기</button>
-  <div id="handMenu" aria-hidden="true"><div class="handPanel" role="dialog" aria-label="손 바꾸기">
-    <div class="handRow" data-side="L"><span class="hs"><b>왼팔</b><small></small></span><button type="button" data-kind="flesh">맨손</button><button type="button" data-kind="scrap">철권</button></div>
-    <div class="handRow" data-side="R"><span class="hs"><b>오른팔</b><small></small></span><button type="button" data-kind="flesh">맨손</button><button type="button" data-kind="scrap">철권</button></div>
-    <div class="handRow both" data-side="both"><span class="hs"><b>양팔</b></span><button type="button" data-kind="flesh">맨손</button><button type="button" data-kind="scrap">철권</button></div>
+  <div id="playWallMenu" aria-hidden="true"><div class="playWallPanel" role="dialog" data-label="changeWall" aria-label="벽 변경"><div id="playWalls"></div></div></div>
+  <div id="endureBox" role="progressbar" data-label="endurance" aria-label="참을성" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="lbl" data-msg="endurance">참을성</span><span class="bar"><i id="endureFill"></i></span></div>
+  <button id="handBtn" type="button" aria-expanded="false" aria-controls="handMenu" hidden disabled data-msg="changeHands">손 바꾸기</button>
+  <div id="handMenu" aria-hidden="true"><div class="handPanel" role="dialog" data-label="changeHands" aria-label="손 바꾸기">
+    <div class="handRow" data-side="L"><span class="hs"><b data-msg="left">왼팔</b><small></small></span><button type="button" data-kind="flesh" data-msg="bare">맨손</button><button type="button" data-kind="scrap" data-msg="iron">철권</button></div>
+    <div class="handRow" data-side="R"><span class="hs"><b data-msg="right">오른팔</b><small></small></span><button type="button" data-kind="flesh" data-msg="bare">맨손</button><button type="button" data-kind="scrap" data-msg="iron">철권</button></div>
+    <div class="handRow both" data-side="both"><span class="hs"><b data-msg="both">양팔</b></span><button type="button" data-kind="flesh" data-msg="bare">맨손</button><button type="button" data-kind="scrap" data-msg="iron">철권</button></div>
   </div></div>
 </div>
 <div id="hint"></div>
 
 <section id="ending" aria-hidden="true" inert>
   <div class="endCard">
-    <p class="endWord">끝</p>
-    <div class="endBtns"><button class="btn" id="btnFree">계속 치기</button><button class="btn ghost" id="btnRestart">처음부터</button></div>
+    <p class="endWord" data-msg="end">끝</p>
+    <div class="endBtns"><button class="btn" id="btnFree" data-msg="freePlay">계속 치기</button><button class="btn ghost" id="btnRestart" data-msg="restart">처음부터</button></div>
   </div>
 </section>
 
 <section id="shop" role="dialog" aria-modal="true" aria-labelledby="shopTitle" aria-hidden="true" inert>
   <div class="sheet">
     <div class="shopBody">
-      <div class="res"><h2 id="shopTitle">이번에 기른 참을성</h2><span class="amount"><span id="rEarned">+0</span></span></div>
+      <div class="res"><h2 id="shopTitle" data-msg="earned">이번에 기른 참을성</h2><span class="amount"><span id="rEarned">+0</span></span></div>
       <div class="opened" id="opened" hidden><span class="sw" id="openedSw"></span><span class="ot"><span id="openedTitle"></span><b id="openedName"></b><small id="openedNote"></small></span></div>
       <div class="goal" id="goal">
         <div class="goalHead"><span id="goalLabel">다음</span><b id="goalName"></b><em id="goalLeft"></em></div>
         <div class="goalBar"><i id="goalFill"></i></div>
       </div>
-      <div class="sec"><h3>철권 장착</h3></div>
+      <div class="sec"><h3 data-msg="fit">철권 장착</h3></div>
       <div class="arms" id="sArms"></div>
       <details class="wallPicker" id="wallPicker">
-        <summary><span><b id="sWallName">시멘트</b><small id="sWallMult"></small></span></summary>
+        <summary data-change="변경 ▾" data-collapse="접기 ▴"><span><b id="sWallName">시멘트</b><small id="sWallMult"></small></span></summary>
         <div class="walls" id="sWalls"></div>
       </details>
     </div>
-    <div class="next"><button class="btn" id="btnNext" disabled>시작</button></div>
+    <div class="next"><button class="btn" id="btnNext" data-msg="start" disabled>시작</button></div>
   </div>
 </section>
 
@@ -269,8 +275,12 @@ body.playing #sound{display:none}
 <div id="err"></div>
 
 <!-- ?v= : 고친 파일을 올렸을 때 예전 파일이 브라우저 캐시에서 섞여 나오지 않게 -->
-<script type="importmap">{"imports":{"three":"./three.module.min.js","./arm.js":"./arm.js?v=10","./fx.js":"./fx.js?v=7","./sfx.js":"./sfx.js?v=21","./punch.js":"./punch.js?v=2","./walls.js":"./walls.js?v=13","./scrap.js":"./scrap.js?v=17","./ui.js":"./ui.js?v=19","./room-env.js":"./room-env.js?v=2","./skills.js":"./skills.js?v=4"}}</script>
-<script type="module" src="./game.js?v=39"></script>
+<script type="importmap">{"imports":{"./locale.js":"./locale.js?v=1","three":"./three.module.min.js","./arm.js":"./arm.js?v=10","./fx.js":"./fx.js?v=7","./sfx.js":"./sfx.js?v=21","./punch.js":"./punch.js?v=2","./walls.js":"./walls.js?v=14","./scrap.js":"./scrap.js?v=17","./ui.js":"./ui.js?v=20","./room-env.js":"./room-env.js?v=2","./skills.js":"./skills.js?v=5"}}</script>
+<script type="module">
+import { setupLanguage, showLoadError } from './locale.js';
+setupLanguage();
+import('./game.js?v=40').catch(showLoadError);
+</script>
 </body>
 </html>
 
