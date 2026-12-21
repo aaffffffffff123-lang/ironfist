@@ -205,6 +205,26 @@ body.playing #sound{display:none}
 /* 좁은 화면: 벽 이름을 참을성 막대 아래 줄로 */
 @media (max-width:560px){#wallName{top:calc(54px + env(safe-area-inset-top));max-width:80vw}.playWallPanel,.handPanel{top:calc(98px + env(safe-area-inset-top))}}
 @media (max-width:380px){.shopBody{padding:16px 12px}.next{padding-left:12px;padding-right:12px}.arm{padding:10px 7px}.wall .sw{display:none}#endureBox .bar{width:78px}}
+@supports not (inset: 0) {
+  canvas#c,
+  #boot,
+  #title,
+  #title::before,
+  #hud,
+  #playWallMenu,
+  #shop,
+  #handMenu,
+  #ending,
+  body > div[style*="position: fixed"][style*="will-change: opacity"][style*="z-index: 23;"], body > div[style*="position: fixed"][style*="will-change: opacity"][style*="z-index: 24;"] {
+    top: 0; right: 0; bottom: 0; left: 0;
+  }
+  .sheet::before, .playWallPanel::before, .handPanel::before {
+    top: 6px; right: 6px; bottom: 6px; left: 6px;
+  }
+  .arm.mounting .armBtns::after {
+    top: 0; right: -10px; bottom: 0; left: -10px;
+  }
+}
 </style>
 <link rel="stylesheet" href="forge-ui.css?v=10">
 </head>
