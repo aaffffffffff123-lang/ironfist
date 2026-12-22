@@ -49,7 +49,7 @@ const realSeconds = () => performance.now() * 0.001;
 
 // ------------------------------------------------------------------ 렌더러
 const canvas = $('#c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); fitNearPlane(renderer);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const QS = new URLSearchParams(location.search);
