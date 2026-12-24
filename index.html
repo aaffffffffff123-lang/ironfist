@@ -514,7 +514,11 @@ if (!window.CSS || !CSS.supports || !CSS.supports('touch-action', 'pan-x pan-y')
 <link rel="preload" as="image" href="fist-dent.webp?v=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+JP:wght@900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<script>
+// 글꼴 서버가 대답이 없으면 화면이 통째로 멈춘다. 3초만 기다리고 먼저 연다. 글꼴은 오는 대로 입힌다.
+setTimeout(function () { document.querySelectorAll('link.webfont').forEach(function (l) { if (!l.dataset.done) l.media = 'print'; }); }, 3000);
+</script>
+<link class="webfont" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+JP:wght@900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" onload="this.dataset.done=1;if(this.media==='print')this.media='all'" onerror="this.dataset.done=1">
 <style>
 :root{
   --ink:#1b1a19; --ink2:#5d5a55; --line:#e3dfd8; --paper:#ffffff; --bg:#efece6;
