@@ -64,6 +64,8 @@ scene.background = new THREE.Color(0xbfb8ad);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = +(QS.get('env') || 0.3);
+// 반사용 환경은 GPU에만 있는 그림이다. 폰이 GPU를 다시 켜면 사라져서 벽과 손이 어두워지므로 다시 굽는다.
+canvas.addEventListener('webglcontextrestored', () => { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; });
 
 const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 20);
 camera.layers.enable(0);
