@@ -5,6 +5,8 @@
 //   → 손 앞쪽부터 짓이겨져 뭉개짐(떨어져 나가는 건 살점·뼛조각뿐) → 손목 위가 다 없어진 뒤엔 팔뚝 끝이 짓이겨지며 짧아짐
 import * as THREE from 'three';
 import ARM_B64 from './armdata.js';
+import LITE_B64 from './armlite.js';
+import { NOISE, noiseGLSL } from './noise.js';
 
 // ------------------------------------------------------------------ 데이터 로드
 function b64ToBytes(b64) {
@@ -18,7 +20,30 @@ async function inflate(bytes) {
   return await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
 }
 
-export async function loadArmAssets() {
+// 폰용: 원래 팔은 삼각형이 하나에 10만 개라 대부분 픽셀보다 작고, 그래서 셰이더가 보이는 픽셀의 열 배로 돌았다.
+// armlite.js 는 그 꼭짓점 가운데 일부만 골라 다시 이은 것. 부기·짓이겨짐·손등 높이는 원래 팔로 다 계산한 뒤에 추린다.
+async function thin(geos) {
+  const u = new Uint8Array(await inflate(b64ToBytes(LITE_B64))), hl = new DataView(u.buffer).getUint32(0, true);
+  const head = JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + hl))), at = 4 + hl;
+  for (const [name, [nv, ni, a, b]] of Object.entries(head)) {
+    const g = geos[name], pick = new Uint16Array(nv), idx = new Uint16Array(ni), out = new THREE.BufferGeometry();
+    for (let i = 0; i < nv; i++) pick[i] = u[at + a + i] | u[at + a + nv + i] << 8;
+    for (let i = 0, k = at + b, last = 0; i < ni; i++) {
+      let d = 0, s = 0, c; do { c = u[k++]; d |= (c & 127) << s; s += 7; } while (c & 128);
+      idx[i] = last += d & 1 ? -(d + 1 >> 1) : d >> 1;
+    }
+    for (const [key, t] of Object.entries(g.attributes)) {
+      const n = t.itemSize, from = t.array, to = new from.constructor(nv * n);
+      for (let i = 0; i < nv; i++) for (let k = 0; k < n; k++) to[i * n + k] = from[pick[i] * n + k];
+      out.setAttribute(key, new THREE.BufferAttribute(to, n, t.normalized));
+    }
+    out.setIndex(new THREE.BufferAttribute(idx, 1)); out.boundingSphere = g.boundingSphere;
+    geos[name] = out;
+  }
+}
+
+// lite: 폰용으로 추린 팔을 쓸지
+export async function loadArmAssets(lite) {
   const bytes = b64ToBytes(ARM_B64);
   const buf = (bytes[0] === 0x1f && bytes[1] === 0x8b) ? await inflate(bytes) : bytes.buffer;
   const dv = new DataView(buf);
@@ -55,6 +80,7 @@ export async function loadArmAssets() {
   geos.upper.setAttribute('aSmN', new THREE.BufferAttribute(new Float32Array(geos.upper.attributes.position.count * 3), 3));
   buildCrushCenters(geos.skin);
   buildDorsal(geos.skin);
+  if (lite) try { await thin(geos); } catch (e) { console.warn(e); }   // 잘못되면 원래 팔로
   return { header, geos };
 }
 
@@ -200,11 +226,14 @@ function sectionAt(z) {
 }
 
 // ------------------------------------------------------------------ GLSL 공통
+// 꼭짓점 셰이더용: 뭉개진 살의 울퉁불퉁한 모양을 만든다. 픽셀 셰이더는 아래 NOISE_FS(표 읽기)를 쓴다
 const NOISE_CORE = /* glsl */`
 float h31(vec3 p){ p = fract(p*0.3183099 + vec3(0.11,0.17,0.13)); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float vnoise(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h31(i+vec3(0,0,0)),h31(i+vec3(1,0,0)),f.x), mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x), mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y), f.z); }
+`;
+const NOISE_FS = noiseGLSL('vnoise') + /* glsl */`
 float fbm3(vec3 p){ return vnoise(p)*0.55 + vnoise(p*2.13+3.1)*0.3 + vnoise(p*4.31+7.7)*0.15; }
 `;
 const PERTURB = /* glsl */`
@@ -478,8 +507,10 @@ function makeSkinMaterial(U) {
     Object.assign(shader.uniforms, U);
     patchVertex(shader);
     let f = shader.fragmentShader;
-    f = f.replace('#include <common>', '#include <common>\nuniform float uWrap;\nuniform vec3 uSSS;\nuniform vec3 uSkinTint;\nuniform vec4 uAuraA;\nuniform vec4 uAuraB;\nuniform float uNailD[' + NSEG + '];\n' + NOISE_CORE + PERTURB + WOUND_GLSL);
+    f = f.replace('#include <common>', '#include <common>\nuniform float uWrap;\nuniform vec3 uSSS;\nuniform vec3 uSkinTint;\nuniform vec4 uAuraA;\nuniform vec4 uAuraB;\nuniform float uNailD[' + NSEG + '];\nuniform float uClosed;\n' + NOISE_FS + PERTURB + WOUND_GLSL);
     f = f.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      // 살갗에 구멍도 없고 끝도 안 뭉개졌으면 안쪽 면은 보일 일이 없음 — 계산하지 않고 버림
+      if (uClosed > 0.5 && !gl_FrontFacing) discard;
       ${GONE_DISCARD}
       // 앞면 너머: 짓이겨져 눌린 살갗(피범벅). 열린 끝 안쪽은 단면
       float mashW = smoothstep(-0.0012, 0.0028, cu + (cn - 0.5) * 0.0045);
@@ -625,7 +656,7 @@ function makeSkinMaterial(U) {
     `);
     shader.fragmentShader = f;
   };
-  m.customProgramCacheKey = () => 'cg-skin-6';
+  m.customProgramCacheKey = () => 'cg-skin-7';
   return m;
 }
 
@@ -640,7 +671,7 @@ function makeMeatMaterial(U, anat) {
     Object.assign(shader.uniforms, U);
     patchVertex(shader);
     let f = shader.fragmentShader;
-    f = f.replace('#include <common>', '#include <common>\n' + NOISE_CORE + PERTURB + WOUND_GLSL + `
+    f = f.replace('#include <common>', '#include <common>\n' + NOISE_FS + PERTURB + WOUND_GLSL + `
 const vec4 TEN[4] = vec4[4](${ten});
 const vec2 TENY[4] = vec2[4](${tenY});
 float tendonAt(vec3 p) {
@@ -713,7 +744,7 @@ function makeBoneMaterial(U) {
     Object.assign(shader.uniforms, U);
     patchVertex(shader);
     let f = shader.fragmentShader;
-    f = f.replace('#include <common>', '#include <common>\n' + NOISE_CORE + WOUND_GLSL);
+    f = f.replace('#include <common>', '#include <common>\n' + NOISE_FS + WOUND_GLSL);
     f = f.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       float cu = vBind.z - uCrush.x;
       // 쪼개진 끝: 들쭉날쭉한 가시
@@ -742,9 +773,10 @@ function makeBoneMaterial(U) {
 function makePulpMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
+    sh.uniforms.uNz = NOISE;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLoc;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLoc = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLoc;\n' + NOISE_CORE + PERTURB + PULP_GLSL)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLoc;\n' + NOISE_FS + PERTURB + PULP_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 pc = pulp(vLoc * 1.05);
         pc = mix(pc, vec3(0.20, 0.008, 0.006), smoothstep(0.4, 0.8, vnoise(vLoc * 170.0)) * 0.5);
@@ -796,10 +828,10 @@ function mashCapGeometry(z, S, seed) {
 function makeFlapMaterial(tint) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uTint = { value: tint };
+    sh.uniforms.uTint = { value: tint }; sh.uniforms.uNz = NOISE;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLoc;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLoc = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLoc;\nuniform vec3 uTint;\n' + NOISE_CORE + PULP_GLSL)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLoc;\nuniform vec3 uTint;\n' + NOISE_FS + PULP_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 outer = diffuseColor.rgb * uTint;
         outer = mix(outer, vec3(0.25, 0.008, 0.008), smoothstep(0.45, 0.8, vnoise(vLoc * 900.0)) * 0.55);
@@ -863,7 +895,7 @@ function makeDepthMaterial(U) {
       .replace('#include <common>', '#include <common>\n#define OBJN normal\n' + VERT_DECL)
       .replace('#include <begin_vertex>', VERT_BEGIN);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 uCrush;\nvarying vec3 vBind;\nflat varying float vSeg;\n' + NOISE_CORE)
+      .replace('#include <common>', '#include <common>\nuniform vec4 uCrush;\nvarying vec3 vBind;\nflat varying float vSeg;\n' + NOISE_FS)
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + GONE_DISCARD);
   };
   m.customProgramCacheKey = () => 'cg-depth-2';
@@ -878,7 +910,7 @@ export function makeGhostMaterial(U) {
     Object.assign(shader.uniforms, U);
     patchVertex(shader);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 uCrush;\nvarying vec3 vBind;\n' + NOISE_CORE)
+      .replace('#include <common>', '#include <common>\nuniform vec4 uCrush;\nvarying vec3 vBind;\n' + NOISE_FS)
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + GONE_DISCARD)
       .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= vec3(0.9, 0.86, 0.9);\n  diffuseColor.a *= smoothstep(-0.15, 0.03, vBind.z);')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -1095,6 +1127,8 @@ export class Arm {
       uCrushC: { value: new THREE.Vector3(0, 0, 1) },
       uNailD: { value: new Array(NSEG).fill(0) },
       uTime: { value: 0 },
+      uNz: NOISE,
+      uClosed: { value: 1 },              // 살갗이 안 터졌고 안 뭉개졌으면 1
       uWet: { value: 0 },
       uWrap: { value: 0.55 },
       uSSS: { value: new THREE.Color(1.0, 0.32, 0.20) },
@@ -1644,6 +1678,7 @@ export class Arm {
     const holes = z < FIST_FRONT + 0.01 || this.shards.length > 0 ||
       this.wounds.some((w) => (w.type === W.OPEN && w.k > 0.35) || (w.type === W.ACID && w.k > 0.6) || (w.type === W.FROST && w.k > 0.6));
     this.meat.visible = holes; this.bone.visible = holes;
+    U.uClosed.value = holes ? 0 : 1;
     this._updateCap();
     this._updateStumpBits();
   }
@@ -1864,8 +1899,9 @@ function makeSleeve() {
     hem.scale(1, 1.1, 1); hem.translate(0, 0.002, z0);
     const mat = new THREE.MeshStandardMaterial({ color: 0x2f3a56, roughness: 0.93, metalness: 0, side: THREE.DoubleSide });
     mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uNz = NOISE;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSl;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSl = position;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSl;\n' + NOISE_CORE)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSl;\n' + NOISE_FS)
         .replace('#include <color_fragment>', `#include <color_fragment>
           float weave = vnoise(vSl * vec3(2600.0, 2600.0, 900.0));
           diffuseColor.rgb *= 0.88 + 0.16 * weave + 0.08 * vnoise(vSl * 90.0);

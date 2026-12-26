@@ -2,6 +2,7 @@ import { t } from './locale.js';
 // 철권 — 벽 8종
 import * as THREE from 'three';
 import { Scrap } from './scrap.js';
+import { NOISE, noiseGLSL } from './noise.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -26,11 +27,15 @@ export const PAIN_TOP = WALLS.findIndex((w) => w.id === 'spikes');
 export const OLD_FIST_AT = { x: -0.0975, y: 0.135 };
 
 // ------------------------------------------------------------------ GLSL
-export const NOISE2 = /* glsl */`
-float h31w(vec3 p){ p = fract(p*0.3183099 + vec3(0.11,0.17,0.13)); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+// 벽 무늬를 굽는 데(벽마다 한 번)는 예전 계산식을, 매 장 그리는 재질에는 표를 읽는 것을 쓴다
+const VN_EXACT = /* glsl */`
 float vn(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h31w(i+vec3(0,0,0)),h31w(i+vec3(1,0,0)),f.x), mix(h31w(i+vec3(0,1,0)),h31w(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h31w(i+vec3(0,0,1)),h31w(i+vec3(1,0,1)),f.x), mix(h31w(i+vec3(0,1,1)),h31w(i+vec3(1,1,1)),f.x),f.y), f.z); }
+`;
+const noise2 = (VN) => /* glsl */`
+float h31w(vec3 p){ p = fract(p*0.3183099 + vec3(0.11,0.17,0.13)); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+${VN}
 float fb(vec3 p){ return vn(p)*0.5 + vn(p*2.03+1.7)*0.27 + vn(p*4.11+3.3)*0.15 + vn(p*8.3+9.1)*0.08; }
 float vn2(vec2 p){ return vn(vec3(p, 0.37)); }
 float fb2(vec2 p){ return fb(vec3(p, 0.71)); }
@@ -49,6 +54,8 @@ vec3 perturbW(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection){
   return normalize( abs( fDet ) * surf_norm - vGrad );
 }
 `;
+const NOISE2_BAKE = noise2(VN_EXACT);
+export const NOISE2 = noise2(noiseGLSL('vn'));   // 쓰는 재질은 uniforms.uNz = NOISE
 
 // 공통 유니폼(피 지도·시간)
 export const SHARED = {
@@ -70,7 +77,7 @@ vec4 bloodAt(vec2 p){ vec2 uv = (p - uBloodRect.xy) / uBloodRect.zw; if (uv.x<0.
 export function patchSurface(mat, surf, opts = {}) {
   const { bump = 1.0, blood = true, key = 'x', extraDecl = '', bloodMode = 'normal' } = opts;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, SHARED, opts.uniforms || {});
+    Object.assign(sh.uniforms, SHARED, { uNz: NOISE }, opts.uniforms || {});
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vLoc;')
       .replace('#include <project_vertex>', `#include <project_vertex>
@@ -83,7 +90,7 @@ export function patchSurface(mat, surf, opts = {}) {
     let f = sh.fragmentShader;
     f = f.replace('#include <common>', '#include <common>\nvarying vec3 vLoc;\n' + NOISE2 + BLOOD_GLSL + extraDecl);
     f = f.replace('#include <color_fragment>', `#include <color_fragment>
-      vec3 col = diffuseColor.rgb; float rough = roughness; float metal = metalness; float hgt = 0.0; vec3 emis = vec3(0.0); float bumpK = ${bump.toFixed(4)};
+      vec3 col = diffuseColor.rgb; float rough = roughness; float metal = metalness; float hgt = 0.0; vec3 emis = vec3(0.0); float bumpK = ${bump.toFixed(4)}; vec2 preH = vec2(0.0);   // preH: 구워 둔 무늬의 높이차(한 픽셀)
       vec2 p = vWPos.xy; vec3 wp = vWPos;
       ${surf}
       ${blood ? (bloodMode === 'burnt' ? `
@@ -109,13 +116,77 @@ export function patchSurface(mat, surf, opts = {}) {
     f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = rough;');
     f = f.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = metal;');
     f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      { vec2 dH = vec2(dFdx(hgt), dFdy(hgt)) * bumpK; normal = perturbW(-vViewPosition, normal, dH, faceDirection); }`);
+      { vec2 dH = (vec2(dFdx(hgt), dFdy(hgt)) + preH) * bumpK; normal = perturbW(-vViewPosition, normal, dH, faceDirection); }`);
     f = f.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += emis;');
     sh.fragmentShader = f;
   };
   mat.customProgramCacheKey = () => 'cgw-' + key;
   return mat;
 }
+
+// ------------------------------------------------------------------ 벽 무늬 구워 두기
+// 벽 무늬는 가만히 있는데도 픽셀마다 노이즈를 예순 번씩, 매 장 새로 계산하고 있었다. 벽을 세울 때 화면에 보이는 만큼만
+// 화면 해상도로 한 번 그려 두고, 그 뒤로는 읽기만 한다. A: 색·거칠기, B: 옆 칸과의 높이차 x·y, 쇠 느낌
+const BAKE_R = 0.35;                 // B 에 적는 높이차의 최대(작은 값이 잘 남게 제곱근으로 눌러 적음)
+const BAKE_FINE = 1.2;               // 화면 한 픽셀에 무늬 몇 칸(1보다 조금 촘촘해야 흐려지지 않음)
+export class WallBake {
+  constructor(renderer, surf, { rough = 0.9, metal = 0 } = {}) {
+    this.r = renderer;
+    this.U = { uBkA: { value: null }, uBkB: { value: null }, uBk: { value: new THREE.Vector4(0, 0, 1, 1) }, uBkD: { value: new THREE.Vector2(1, 1) } };
+    this.mat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, toneMapped: false,
+      uniforms: { uBk: this.U.uBk },
+      vertexShader: 'uniform vec4 uBk; out vec2 vP; void main(){ vP = uBk.xy + uBk.zw * (position.xy * 0.5 + 0.5); gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB; in vec2 vP;
+        ${NOISE2_BAKE}
+        void main(){
+          vec2 p = vP; vec3 col = vec3(1.0), emis = vec3(0.0); float rough = ${rough.toFixed(3)}, metal = ${metal.toFixed(3)}, hgt = 0.0;
+          ${surf}
+          vec2 d = clamp(vec2(dFdx(hgt), dFdy(hgt)) / ${BAKE_R.toFixed(3)}, -1.0, 1.0);
+          oA = vec4(col, rough); oB = vec4((sign(d) * sqrt(abs(d)) * 127.0 + 128.0) / 255.0, metal, 1.0);
+        }`,
+    });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    const m = new THREE.Mesh(g, this.mat); m.frustumCulled = false;
+    this.scene = new THREE.Scene(); this.scene.add(m); this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.rt = null; this.cover = null;
+  }
+  // view: 지금 화면(시야각·비율·세로 픽셀·터치 기기인지), z: 벽면까지 거리. 구워 둔 것으로 넉넉하면 다시 굽지 않음
+  fit(view, z, again = false) {
+    const rad = Math.PI / 180, hv = view.fov * rad / 2, pitch = Math.atan(0.075), d = -z, shake = 4 * rad;
+    const top = d * Math.tan(hv + shake - pitch), bot = d * Math.tan(hv + shake + pitch);
+    let side = (d * Math.cos(pitch) + bot * Math.sin(pitch)) * Math.tan(hv + 1.5 * rad) * view.aspect + d * Math.tan(3 * rad) + bot * Math.sin(4 * rad);
+    const need = view.h / (2 * d * Math.tan(hv)) * BAKE_FINE;                 // 1m 에 몇 칸
+    this.seen = side;                                                         // 가운데에서 여기까지가 화면에 보일 수 있음(흔들려도)
+    const c = this.cover;
+    if (c && !again && z === c.z && side <= c.side && top <= c.top && bot <= c.bot && need <= c.need * 1.1 && need >= c.need * 0.7) return;
+    if (view.touch) side *= 1.1;                                              // 주소창이 들락거려 비율이 조금 바뀌어도 다시 굽지 않게
+    this.cover = { z, side, top, bot, need };
+    const w = 2 * side, h = top + bot, max = Math.min(4096, this.r.capabilities.maxTextureSize);
+    const k = Math.min(need, max / w, max / h, Math.sqrt((view.touch ? 2.4e6 : 8e6) / (w * h)));
+    const W = Math.max(16, Math.round(w * k)), H = Math.max(16, Math.round(h * k));
+    if (!this.rt || this.rt.width !== W || this.rt.height !== H) {
+      if (this.rt) this.rt.dispose();
+      this.rt = new THREE.WebGLRenderTarget(W, H, { count: 2, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+      this.rt.textures[0].colorSpace = THREE.SRGBColorSpace;
+    }
+    this.U.uBk.value.set(-side, -bot, w, h); this.U.uBkD.value.set(W / w, H / h);
+    this.U.uBkA.value = this.rt.textures[0]; this.U.uBkB.value = this.rt.textures[1];
+    const old = this.r.getRenderTarget();
+    this.r.setRenderTarget(this.rt); this.r.render(this.scene, this.cam); this.r.setRenderTarget(old);
+  }
+  dispose() { if (this.rt) this.rt.dispose(); this.mat.dispose(); this.scene.children[0].geometry.dispose(); this.rt = null; }
+}
+const BAKED_DECL = 'uniform sampler2D uBkA, uBkB; uniform vec4 uBk; uniform vec2 uBkD;';
+// 구워 둔 것을 읽어 col·rough·metal·preH 에 넣는다
+const BAKED = /* glsl */`
+  vec2 bkUv = (p - uBk.xy) / uBk.zw;
+  vec4 bkA = texture2D(uBkA, bkUv), bkB = texture2D(uBkB, bkUv);
+  col = bkA.rgb; rough = bkA.a; metal = bkB.b;
+  vec2 bkS = (bkB.rg * 255.0 - 128.0) / 127.0;
+  bkS *= abs(bkS) * ${BAKE_R.toFixed(3)} * uBkD;
+  preH = vec2(dot(bkS, dFdx(p)), dot(bkS, dFdy(p)));
+`;
 
 // ------------------------------------------------------------------ 표면 GLSL
 const S_CEMENT = /* glsl */`
@@ -248,12 +319,10 @@ const S_FREEZER = /* glsl */`
   metal = mix(0.8, 0.0, thick); rough = mix(0.32, 0.88, thick) - cryst * 0.45;
   hgt = prof * 0.6 - groove * 0.9 + vn2(p * 220.0) * thick * 0.6 + cryst * 0.5;
 `;
+// 달군 철판: 쇠 색·녹딱지·열변색은 구워 두고(metal 자리에 녹딱지), 이글거리는 가운데만 매 장 계산
 const S_HOTPLATE = /* glsl */`
   vec2 hc = vec2(0.0, -0.04);
   float r = length((p - hc) * vec2(0.85, 1.0));
-  float turb = fb(vec3(p * 9.0, uTime * 0.25));
-  float heat = clamp(1.0 - r / (0.30 + turb * 0.07), 0.0, 1.0);
-  heat = pow(heat, 1.25);
   vec3 steel = srgb(vec3(0.34, 0.33, 0.33)) * (0.75 + 0.35 * fb2(p * 6.0));
   float scale = smoothstep(0.55, 0.7, fb2(p * 14.0 + 4.0));
   steel = mix(steel, srgb(vec3(0.12, 0.13, 0.16)), scale * 0.6);
@@ -264,10 +333,19 @@ const S_HOTPLATE = /* glsl */`
   temper = mix(temper, srgb(vec3(0.25, 0.40, 0.70)), smoothstep(0.10, 0.15, tr));
   temper = mix(temper, steel, smoothstep(0.15, 0.24, tr));
   col = mix(steel, temper, smoothstep(0.42, 0.22, r));
+  hgt = fb2(p * 40.0) * 0.4 + scale * 0.3;
+  metal = scale;
+`;
+const S_HOTPLATE_LIVE = /* glsl */`
+  float scale = metal;
+  vec2 hc = vec2(0.0, -0.04);
+  float r = length((p - hc) * vec2(0.85, 1.0));
+  float turb = fb(vec3(p * 9.0, uTime * 0.25));
+  float heat = clamp(1.0 - r / (0.30 + turb * 0.07), 0.0, 1.0);
+  heat = pow(heat, 1.25);
   col = mix(col, srgb(vec3(0.25, 0.08, 0.04)), heat);
   float flick = 0.85 + 0.15 * vn(vec3(p * 30.0, uTime * 3.0));
   emis = vec3(1.0, 0.28, 0.04) * pow(heat, 1.6) * 7.0 * flick + vec3(1.0, 0.65, 0.2) * pow(heat, 4.0) * 6.0 * flick;
-  hgt = fb2(p * 40.0) * 0.4 + scale * 0.3;
   metal = mix(0.85, 0.2, heat); rough = mix(0.45, 0.7, heat) + scale * 0.1;
 `;
 const S_STONE = /* glsl */`
@@ -313,7 +391,12 @@ class WallBase {
     this.disposables = [];
   }
   basePlane(surf, opts = {}) {
-    const mat = patchSurface(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: opts.metal || 0 }), surf, { key: this.def.id + '-base', bump: opts.bump || 0.8, bloodMode: opts.bloodMode });
+    // 무늬는 한 번 구워 두고 읽기만 함(live: 매 장 움직이는 부분). 폰이 그래픽을 다시 켜면 구운 것도 사라지므로 rebake 로 다시 굽는다
+    this.bakeZ = -this.D + (opts.z || 0);
+    this.bake = new WallBake(this.ctx.renderer, surf, { rough: 0.9, metal: opts.metal || 0 });
+    this.bake.fit(this.ctx.view(), this.bakeZ);
+    const mat = patchSurface(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: opts.metal || 0 }), BAKED + (opts.live || ''),
+      { key: 'baked-' + (opts.live ? this.def.id : opts.bloodMode || 'wall') + (opts.bump || 0.8), bump: opts.bump || 0.8, bloodMode: opts.bloodMode, extraDecl: BAKED_DECL, uniforms: this.bake.U });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.6), mat);
     m.position.set(0, -0.1, -this.D + (opts.z || 0));
     m.receiveShadow = true;
@@ -334,11 +417,15 @@ class WallBase {
   tug() {}
   release() {}
   update() {}
+  // 화면 크기가 바뀌었거나(again: 폰이 그래픽을 다시 켜서) 무늬를 다시 구워야 할 때
+  rebake(again) { if (this.bake) { this.bake.fit(this.ctx.view(), this.bakeZ, again); this.hideSides(); } }
+  hideSides() { for (const m of this.sides || []) m.visible = this.bake.seen > this.sideX; }
   // 피가 튀어 묻을 표면 z
   surfaceZ() { return -this.D + this.stopDepth * 0.25; }
   dispose() {
     this.ctx.scene.remove(this.group);
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose && m.dispose()); });
+    if (this.bake) this.bake.dispose();
     for (const l of this.lights) { l.intensity = 0; l.userData.busy = false; }
   }
 }
@@ -372,6 +459,20 @@ function rockGeo(seed, detail = 2) {
   return g;
 }
 
+// 겹친 꼭짓점을 하나로 합침 — 모양은 그대로이고, 돌 하나에 셈하는 꼭짓점만 240개에서 42개로 준다
+function weld(g) {
+  const P = g.attributes.position, N = g.attributes.normal, pos = [], nrm = [], idx = [], at = new Map();
+  for (let i = 0; i < P.count; i++) {
+    const v = [P.getX(i), P.getY(i), P.getZ(i), N.getX(i), N.getY(i), N.getZ(i)], k = v.map((x) => x.toFixed(4)).join();
+    let j = at.get(k);
+    if (j === undefined) { at.set(k, j = at.size); pos.push(v[0], v[1], v[2]); nrm.push(v[3], v[4], v[5]); }
+    idx.push(j);
+  }
+  const o = new THREE.BufferGeometry();
+  o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); o.setIndex(idx);
+  return o;
+}
+
 function scatterGrid(x0, x1, y0, y1, step, jitter, fn) {
   if (!(step > 0.001)) return;
   for (let y = y0; y <= y1; y += step) for (let x = x0; x <= x1; x += step) fn(x + rnd(-jitter, jitter), y + rnd(-jitter, jitter));
@@ -387,7 +488,7 @@ class GravelWall extends WallBase {
   constructor(def, ctx) {
     super(def, ctx);
     this.basePlane(S_GRAVELBASE, { bump: 0.6 });
-    const geos = [rockGeo(1, 1), rockGeo(2, 1), rockGeo(3, 1)];   // 작은 돌이라 80면이면 충분
+    const geos = [1, 2, 3].map((n) => weld(rockGeo(n, 1)));   // 작은 돌이라 80면이면 충분
     const mat = patchSurface(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), `
       float n = fb(wp * 300.0);
       col *= 0.82 + 0.3 * n; hgt = n; rough = 0.55 + 0.25 * vn(wp * 900.0);
@@ -400,21 +501,30 @@ class GravelWall extends WallBase {
       const cast = Math.abs(x) < 0.36 && y > -0.46 && y < 0.26;
       buckets[Math.floor(Math.random() * 3) * 2 + (cast ? 0 : 1)].list.push([x, y]);
     });
-    const dummy = new THREE.Object3D();
+    const dummy = new THREE.Object3D(), SIDE = 0.43;
+    this.sides = [];
     for (const b of buckets) {
-      if (!b.list.length) continue;
-      const im = new THREE.InstancedMesh(b.g, mat, b.list.length);
-      b.list.forEach(([x, y], i) => {
+      // 양옆 돌은 따로 묶는다. 세로로 든 폰에서는 화면 밖이라 통째로 뺀다
+      const mid = [], side = [];
+      for (const [x, y] of b.list) {
         const s = rnd(0.0055, 0.0115);
         dummy.position.set(x, y, -this.D + s * rnd(0.15, 0.45));
         dummy.rotation.set(rnd(0, 6.28), rnd(0, 6.28), rnd(0, 6.28));
         dummy.scale.set(s * rnd(0.9, 1.3), s * rnd(0.75, 1.1), s * rnd(0.6, 0.9));
-        dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix);
-        im.setColorAt(i, pal[Math.floor(Math.random() * pal.length)].clone().multiplyScalar(rnd(0.85, 1.1)));
-      });
-      im.castShadow = b.cast; im.receiveShadow = true;
-      this.add(im);
+        dummy.updateMatrix();
+        (Math.abs(x) > SIDE ? side : mid).push([dummy.matrix.clone(), pal[Math.floor(Math.random() * pal.length)].clone().multiplyScalar(rnd(0.85, 1.1))]);
+      }
+      for (const list of [mid, side]) {
+        if (!list.length) continue;
+        const im = new THREE.InstancedMesh(b.g, mat, list.length);
+        list.forEach(([m, c], i) => { im.setMatrixAt(i, m); im.setColorAt(i, c); });
+        im.castShadow = b.cast; im.receiveShadow = true;
+        this.add(im);
+        if (list === side) this.sides.push(im);
+      }
     }
+    this.sideX = SIDE - 0.015;
+    this.hideSides();
     this.stopDepth = 0.007;
   }
 }
@@ -759,7 +869,7 @@ class FreezerWall extends WallBase {
 class HotPlateWall extends WallBase {
   constructor(def, ctx) {
     super(def, ctx);
-    this.basePlane(S_HOTPLATE, { bump: 0.5, metal: 0.8, bloodMode: 'burnt' });
+    this.basePlane(S_HOTPLATE, { bump: 0.5, metal: 0.8, bloodMode: 'burnt', live: S_HOTPLATE_LIVE });
     // 테두리 볼트
     const boltG = new THREE.CylinderGeometry(0.009, 0.009, 0.006, 6); boltG.rotateX(Math.PI / 2); boltG.translate(0, 0, 0.003);
     const bm = new THREE.MeshStandardMaterial({ color: 0x3a3a3c, roughness: 0.5, metalness: 0.9 });
@@ -974,6 +1084,7 @@ const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.82
 function makePaperMaterial(key) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
+    sh.uniforms.uNz = NOISE;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPUv;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPUv = uv;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vPUv;\n' + NOISE2)

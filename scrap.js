@@ -1,5 +1,6 @@
 // 철권 — 고철 의수: 없어진 자리를 고철 덩어리·쇠파이프로 대충 메움. 맞으면 부품이 떨어져 나감.
 import * as THREE from 'three';
+import { NOISE, noiseGLSL } from './noise.js';
 
 let CACHE = null;
 export const SCRAP_KINDS = Object.freeze(['base', 'wire', 'hand', 'umbrella', 'canchain', 'cutlery']);
@@ -17,12 +18,8 @@ export function pickScrapKind(equipCount, random = Math.random) {
 }
 function mulberry(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-const OBJ_NOISE = /* glsl */`
+const OBJ_NOISE = noiseGLSL('n3') + /* glsl */`
 varying vec3 vObj;
-float h3(vec3 p){ p = fract(p*0.3183099 + vec3(0.11,0.17,0.13)); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
-float n3(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
-  return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x), mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
-             mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x), mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y), f.z); }
 float fb3(vec3 p){ return n3(p)*0.5 + n3(p*2.1+1.3)*0.3 + n3(p*4.3+2.7)*0.2; }
 `;
 // 달아오른 쇠: 예전엔 주먹 위에 빛나는 공을 덧씌웠는데 모양이 안 맞아 껍데기가 따로 놀았다.
@@ -30,7 +27,7 @@ float fb3(vec3 p){ return n3(p)*0.5 + n3(p*2.1+1.3)*0.3 + n3(p*4.3+2.7)*0.2; }
 function heatHook(m, H, key, inner) {
   m.onBeforeCompile = (sh) => {
     if (inner) inner(sh);
-    sh.uniforms.uHeat = H.heat; sh.uniforms.uHeatInv = H.inv;
+    sh.uniforms.uHeat = H.heat; sh.uniforms.uHeatInv = H.inv; sh.uniforms.uNz = NOISE;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uHeatInv; varying float vHeatZ;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvHeatZ = (uHeatInv * modelMatrix * vec4(transformed, 1.0)).z;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uHeat; varying float vHeatZ;')

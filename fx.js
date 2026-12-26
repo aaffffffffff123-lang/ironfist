@@ -1,6 +1,7 @@
 // 철권 — 효과: 피 지도(벽에 묻는 피), 핏방울, 살점·뼛조각·찢긴 살가죽, 연기·김·거품·불꽃·전기
 import * as THREE from 'three';
 import { SHARED, rockGeo, OLD_FIST_AT } from './walls.js';
+import { NOISE, noiseGLSL } from './noise.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -22,13 +23,19 @@ const DUST = {
 // ------------------------------------------------------------------ 피 지도
 const BM_SIZE = 1024;
 class BloodMap {
-  constructor() {
+  constructor(renderer) {
+    this.renderer = renderer;
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = BM_SIZE;
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.anisotropy = 4;
+    // 벽 바로 앞이라 줄여 볼 일이 없다. 피가 묻을 때마다 작은 그림들을 새로 만들지 않는다
+    this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter;
+    // 바뀐 자리 [x0, y0, x1, y1]만 GPU로 올린다. 통째로 올리면 한 대 칠 때마다, 피가 흐르는 동안은 내내 4MB씩이다
+    this.box = [0, 0, BM_SIZE, BM_SIZE];
+    this.part = new THREE.DataTexture(null, 1, 1); this.at = new THREE.Vector2();
     SHARED.uBlood.value = this.tex;
     this.rect = SHARED.uBloodRect.value;  // x0, y0, w, h
     this.dirty = false; this.lastUp = 0;
@@ -129,6 +136,22 @@ class BloodMap {
     this.drawOp(op); this.ops.push(op); this.trim();
   }
   trim() { if (this.ops.length > 1600) this.ops.splice(0, this.ops.length - 1600); this.dirty = true; }
+  // 바뀐 자리 넓히기
+  mark(x0, y0, x1, y1) {
+    const b = this.box;
+    if (x0 < b[0]) b[0] = x0; if (y0 < b[1]) b[1] = y0; if (x1 > b[2]) b[2] = x1; if (y1 > b[3]) b[3] = y1;
+  }
+  push() {
+    const b = this.box, x0 = Math.max(0, Math.floor(b[0]) - 1), y0 = Math.max(0, Math.floor(b[1]) - 1);
+    const w = Math.min(BM_SIZE, Math.ceil(b[2]) + 1) - x0, h = Math.min(BM_SIZE, Math.ceil(b[3]) + 1) - y0;
+    this.box = [BM_SIZE, BM_SIZE, 0, 0];
+    if (w <= 0 || h <= 0) return;
+    // 아직 한 번도 안 올렸거나 넓게 바뀌었으면 통째로
+    const p = this.renderer.properties.get(this.tex);
+    if (!p.__webglTexture || p.__version !== this.tex.version || w * h > BM_SIZE * BM_SIZE * 0.5) { this.tex.needsUpdate = true; return; }
+    this.part.image = { data: this.ctx.getImageData(x0, y0, w, h).data, width: w, height: h };
+    this.renderer.copyTextureToTexture(this.part, this.tex, null, this.at.set(x0, BM_SIZE - y0 - h));
+  }
   drawOp(op, aged = false) {
     const x = this.ctx;
     const [t] = op;
@@ -138,7 +161,8 @@ class BloodMap {
     if (t === 's') {
       const [, wx, wy, size, v, rot, dark, al] = op;
       const [px, py] = this.px(wx, wy);
-      const s = size * k;
+      const s = size * k, r = s * 1.42;
+      this.mark(px - r, py - r, px + r, py + r);
       x.translate(px, py); x.rotate(rot);
       x.globalAlpha *= al ?? 0.95;
       x.drawImage(this.sprites[v], -s, -s, s * 2, s * 2);
@@ -147,12 +171,15 @@ class BloodMap {
       const [, wx, wy, r, dark] = op;
       const [px, py] = this.px(wx, wy);
       x.fillStyle = dark ? 'rgba(60,2,2,0.95)' : `rgba(${100 + Math.random() * 40},4,4,0.95)`;
-      x.beginPath(); x.arc(px, py, Math.max(0.7, r * k), 0, 7); x.fill();
+      const rr = Math.max(0.7, r * k);
+      this.mark(px - rr, py - rr, px + rr, py + rr);
+      x.beginPath(); x.arc(px, py, rr, 0, 7); x.fill();
     } else if (t === 'm') {
       const [, wx, wy, size, ang] = op;
       const [px, py] = this.px(wx, wy);
       x.translate(px, py); x.rotate(ang);
-      const L = size * k, Wd = size * k * 0.35;
+      const L = size * k, Wd = size * k * 0.35, r = L + Wd + 3;
+      this.mark(px - r, py - r, px + r, py + r);
       const g = x.createLinearGradient(0, 0, L, 0);
       g.addColorStop(0, 'rgba(90,3,3,0.95)'); g.addColorStop(0.7, 'rgba(110,5,5,0.7)'); g.addColorStop(1, 'rgba(110,5,5,0)');
       x.fillStyle = g;
@@ -163,12 +190,14 @@ class BloodMap {
       const [px, py] = this.px(wx, wy);
       x.fillStyle = 'rgba(95,3,3,0.9)';
       const L = len * k, Wd = Math.max(1.2, w * k);
+      this.mark(px - Wd, py, px + Wd, py + L + Wd);
       x.beginPath(); x.moveTo(px - Wd / 2, py); x.lineTo(px + Wd / 2, py); x.lineTo(px + Wd * 0.35, py + L); x.arc(px, py + L, Wd * 0.7, 0, Math.PI); x.closePath(); x.fill();
     } else if (t === 'k') {
       // 벗겨진 가죽 조각(냉동창고)
       const [, wx, wy, size, seed] = op;
       const [px, py] = this.px(wx, wy);
       const s = size * k;
+      this.mark(px - s, py - s, px + s, py + s);
       x.translate(px, py); x.rotate(seed * 6);
       x.fillStyle = 'rgba(228,172,150,0.97)';
       x.beginPath();
@@ -176,6 +205,7 @@ class BloodMap {
       x.fill();
       x.fillStyle = 'rgba(160,30,25,0.8)'; x.beginPath(); x.arc(0, 0, s * 0.35, 0, 7); x.fill();
     } else if (t === 'o') {
+      this.mark(0, 0, BM_SIZE, BM_SIZE);
       this.drawOld(op);
     }
     x.restore();
@@ -244,9 +274,9 @@ class BloodMap {
       }
     }
     this.drips = this.drips.filter((d) => d.t < 1);
-    if (this.dirty && time - this.lastUp > 0.07) { this.tex.needsUpdate = true; this.dirty = false; this.lastUp = time; }
+    if (this.dirty && time - this.lastUp > 0.07) { this.push(); this.dirty = false; this.lastUp = time; }
   }
-  clear() { this.ctx.clearRect(0, 0, BM_SIZE, BM_SIZE); this.ops = []; this.drips = []; this.dirty = true; }
+  clear() { this.ctx.clearRect(0, 0, BM_SIZE, BM_SIZE); this.mark(0, 0, BM_SIZE, BM_SIZE); this.ops = []; this.drips = []; this.dirty = true; }
   // old: 먼저 다녀간 사람들의 자국 — 맨 밑에 깔고, 내 피 기록과 따로 둬서 오래 쳐도 지워지지 않음
   load(ops, old) {
     this.clear();
@@ -383,7 +413,7 @@ const GRILL_COL = {
 GRILL_COL.patch = GRILL_COL.skin; GRILL_COL.meatpatch = GRILL_COL.meat;
 function grillMaterial(kind) {
   const [raw, done, brown] = GRILL_COL[kind] || GRILL_COL.meat;
-  const U = { uCook: { value: 0 }, uRaw: { value: raw }, uDone: { value: done }, uBrown: { value: brown }, uSeed: { value: Math.random() * 10 }, uFl: { value: 1 } };
+  const U = { uNz: NOISE, uCook: { value: 0 }, uRaw: { value: raw }, uDone: { value: done }, uBrown: { value: brown }, uSeed: { value: Math.random() * 10 }, uFl: { value: 1 } };
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0 });
   m.userData.U = U;
   m.onBeforeCompile = (sh) => {
@@ -391,10 +421,7 @@ function grillMaterial(kind) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGL = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vGL; uniform float uCook; uniform vec3 uRaw; uniform vec3 uDone; uniform vec3 uBrown; uniform float uSeed; uniform float uFl;
-      float gh(vec3 p){ p = fract(p*0.3183099 + vec3(0.11,0.17,0.13)); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
-      float gn(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
-        return mix(mix(mix(gh(i),gh(i+vec3(1,0,0)),f.x), mix(gh(i+vec3(0,1,0)),gh(i+vec3(1,1,0)),f.x),f.y),
-                   mix(mix(gh(i+vec3(0,0,1)),gh(i+vec3(1,0,1)),f.x), mix(gh(i+vec3(0,1,1)),gh(i+vec3(1,1,1)),f.x),f.y), f.z); }`)
+      ${noiseGLSL('gn')}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         // 얇은 가장자리부터 먼저 익고 타며, 군데군데 얼룩지게
         float nz = gn(vGL * 2.7 + uSeed) * 0.6 + gn(vGL * 7.3 + uSeed * 2.0) * 0.4;
@@ -608,7 +635,7 @@ class PowerStreaks {
 export class FX {
   constructor(scene, renderer, G, lightPool = []) {
     this.scene = scene; this.G = G; this.lightPool = lightPool;
-    this.blood = new BloodMap();
+    this.blood = new BloodMap(renderer);
     // 핏방울
     this.dropMax = 600;
     this.dropMat = new THREE.MeshStandardMaterial({ color: 0x5a0303, roughness: 0.12, metalness: 0 });

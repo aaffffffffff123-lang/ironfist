@@ -71,6 +71,10 @@ const messages = {
   umbrella: ["우산 뼈다귀", "Umbrella ribs", "傘の骨", "伞骨", "傘骨"],
   canchain: ["깡통 팔", "Tin-can arm", "空き缶アーム", "罐头手臂", "罐頭手臂"],
   cutlery: ["급식 울버린", "Cafeteria Wolverine", "給食のウルヴァリン", "食堂金刚狼", "食堂金鋼狼"],
+  // 그래픽이 꺼졌을 때
+  stopped: ["화면이 멈췄습니다.\n새로고침하면 바로 이어집니다.\n그냥 두면 2분 안에 저절로 열립니다.", "The screen stopped.\nRefresh the page to pick up where you left off.\nIt will also reopen by itself within 2 minutes.", "画面が止まりました。\nページを再読み込みすると、すぐ続きから遊べます。\nそのまま待っても、2分以内に自動で開きます。", "画面停住了。\n刷新页面就能接着玩。\n等一会儿也行，2 分钟内会自动打开。", "畫面停住了。\n重新整理頁面就能接著玩。\n等一會兒也行，2 分鐘內會自動開啟。"],
+  mustReload: ["화면을 다시 불러와야 합니다", "The screen needs to be reloaded.", "画面を再読み込みしてください。", "请重新加载画面。", "請重新載入畫面。"],
+  reopen: ["다시 열기", "Reload", "再読み込み", "重新加载", "重新載入"],
   loadFailed: ["불러오기 실패: {0}", "Couldn’t load the game: {0}", "読み込みに失敗しました：{0}", "游戏加载失败：{0}", "遊戲載入失敗：{0}"],
 };
 

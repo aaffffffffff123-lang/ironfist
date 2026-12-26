@@ -700,13 +700,16 @@ setTimeout(function () { document.querySelectorAll('link.webfont').forEach(funct
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--font);overscroll-behavior:none;word-break:keep-all;-webkit-touch-callout:none}
 /* 길게 눌러 모으는 동안 글자 선택·돋보기·메뉴가 뜨지 않게 */
 body.playing{-webkit-user-select:none;user-select:none}
-canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;transform-origin:0 100%;touch-action:none;user-select:none;-webkit-user-select:none}
 button{font-family:inherit}
-#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);z-index:60;transition:opacity .5s}
+#boot{position:fixed;inset:0;display:flex;flex-direction:column;gap:20px;align-items:center;justify-content:center;background:var(--bg);z-index:60;transition:opacity .5s}
 #boot .bar{width:140px;height:4px;background:#ddd8cf;border-radius:4px;overflow:hidden}
 #boot .bar i{display:block;height:100%;width:40%;background:var(--ink);animation:ld 1s ease-in-out infinite}
 @keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
 body.loaded #boot{opacity:0;pointer-events:none}
+/* 그래픽이 꺼졌을 때 */
+body.reviving #boot{transition:none}
+#reviveText{margin:0;padding:0 24px;font-size:15px;font-weight:700;line-height:1.6;text-align:center;white-space:pre-line}
 #err{display:none;position:fixed;left:16px;right:16px;bottom:16px;padding:12px 14px;background:#fff;border:1px solid #f0c7c2;color:var(--red);border-radius:12px;z-index:70;font-size:14px}
 
 /* 오락실 얼굴 */
@@ -958,15 +961,16 @@ body.playing #sound{display:none}
   </div>
 </section>
 
-<div id="boot"><div class="bar"><i></i></div></div>
+<div id="boot"><div class="bar"><i></i></div><p id="reviveText" role="status" hidden></p><button id="reviveBtn" class="btn" type="button" data-msg="reopen" hidden>다시 열기</button></div>
 <div id="err"></div>
 
 <!-- ?v= : 고친 파일을 올렸을 때 예전 파일이 브라우저 캐시에서 섞여 나오지 않게 -->
-<script type="importmap">{"imports":{"./locale.js":"./locale.js?v=1","three":"./three.module.min.js","./arm.js":"./arm.js?v=10","./fx.js":"./fx.js?v=7","./sfx.js":"./sfx.js?v=21","./punch.js":"./punch.js?v=2","./walls.js":"./walls.js?v=14","./scrap.js":"./scrap.js?v=17","./ui.js":"./ui.js?v=20","./room-env.js":"./room-env.js?v=2","./skills.js":"./skills.js?v=5"}}</script>
+<script type="importmap">{"imports":{"./locale.js":"./locale.js?v=2","./revive.js":"./revive.js?v=1","three":"./three.module.min.js","./noise.js":"./noise.js?v=1","./arm.js":"./arm.js?v=11","./armlite.js":"./armlite.js?v=1","./fx.js":"./fx.js?v=8","./sfx.js":"./sfx.js?v=21","./punch.js":"./punch.js?v=2","./walls.js":"./walls.js?v=15","./scrap.js":"./scrap.js?v=18","./ui.js":"./ui.js?v=20","./room-env.js":"./room-env.js?v=2","./skills.js":"./skills.js?v=5"}}</script>
 <script type="module">
 import { setupLanguage, showLoadError } from './locale.js';
+import { openedBlocked } from './revive.js';
 setupLanguage();
-import('./game.js?v=42').catch(e => reopenPage() || showLoadError(e));
+import('./game.js?v=43').catch(e => openedBlocked(e) || reopenPage() || showLoadError(e));
 </script>
 </body>
 </html>

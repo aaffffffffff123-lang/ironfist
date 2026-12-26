@@ -9,6 +9,7 @@ import { SFX } from './sfx.js';
 import { Scrap, SCRAP_KINDS, pickScrapKind } from './scrap.js';
 import { UI } from './ui.js';
 import { SkillFX, SKILL_OF, SKILLS, skillKind } from './skills.js';
+import { screenLost, screenReturning, screenBack, opened } from './revive.js';
 
 const WALL_D = 0.62;                 // 카메라 → 벽 거리
 const DAMAGE_PACE = 1.95;            // 일반타 소모 속도 3배: 상처 단계는 유지하고 반복 타격 구간을 줄임
@@ -48,11 +49,17 @@ const smooth = (u) => u * u * (3 - 2 * u);
 const realSeconds = () => performance.now() * 0.001;
 
 // ------------------------------------------------------------------ 렌더러
-const canvas = $('#c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); fitNearPlane(renderer);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.outputColorSpace = THREE.SRGBColorSpace;
 const QS = new URLSearchParams(location.search);
+const TOUCH = matchMedia('(pointer:coarse)').matches;   // 폰·태블릿
+const canvas = $('#c');
+// 화면 한 칸에 그리는 점 수. 지난번에 버거워하던 기기면 그때 버틴 만큼에서 조금만 올려 시작한다
+const SCREEN_KEY = 'cheolgwon.screen';
+const PR_MAX = Math.min(window.devicePixelRatio || 1, 2), PR_MIN = Math.min(PR_MAX, 0.75);
+let pr = PR_MAX;
+try { const q = +localStorage.getItem(SCREEN_KEY); if (q > 0 && q < 1) pr = clamp(PR_MAX * q * 1.15, PR_MIN, PR_MAX); } catch (e) {}
+canvas.width = Math.max(1, Math.floor(innerWidth * pr)); canvas.height = Math.max(1, Math.floor(innerHeight * pr));   // 처음부터 맞는 크기로 잡음
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); fitNearPlane(renderer);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = { agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping, neutral: THREE.NeutralToneMapping }[QS.get('tm') || 'aces'];
 renderer.toneMappingExposure = +(QS.get('exp') || 0.95);
 renderer.shadowMap.enabled = true;
@@ -61,11 +68,14 @@ renderer.autoClear = false;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbfb8ad);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = +(QS.get('env') || 0.3);
 // 반사용 환경은 GPU에만 있는 그림이다. 폰이 GPU를 다시 켜면 사라져서 벽과 손이 어두워지므로 다시 굽는다.
-canvas.addEventListener('webglcontextrestored', () => { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; });
+function bakeEnv() {
+  const g = new THREE.PMREMGenerator(renderer);
+  scene.environment = g.fromScene(new RoomEnvironment(), 0.04).texture;
+  g.dispose();   // 굽는 데 쓴 임시 그림은 바로 놓음
+}
+bakeEnv();
+scene.environmentIntensity = +(QS.get('env') || 0.3);
 
 const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 20);
 camera.layers.enable(0);
@@ -76,9 +86,15 @@ const key = new THREE.DirectionalLight(0xfff0dc, +(QS.get('key') || 3.6));
 key.position.set(-0.55, 0.95, 0.35);
 key.target.position.set(0.05, -0.12, -0.55);
 key.castShadow = true;
-{ const sm = +(QS.get('sm') || 2048); key.shadow.mapSize.set(sm, sm); }
-{ const c = key.shadow.camera; c.left = -0.55; c.right = 0.55; c.top = 0.55; c.bottom = -0.55; c.near = 0.2; c.far = 3; }
+{ const c = key.shadow.camera; c.left = -0.55; c.right = 0.55; c.top = 0.55; c.bottom = -0.55; c.near = 0.2; c.far = 3; c.updateProjectionMatrix(); }
 key.shadow.bias = -0.0003; key.shadow.normalBias = 0.0015;
+// 그림자 지도에는 깊이만 쓰인다. three에 맡기면 안 쓰는 색 칸까지 같은 크기로 잡아서(2048이면 16MB) 색은 가장 작은 것으로 직접 잡는다
+{
+  const n = +(QS.get('sm') || (TOUCH ? 1024 : 2048)), s = key.shadow, rt = s.map = new THREE.WebGLRenderTarget(n, n, { format: THREE.RedFormat });
+  s.mapSize.set(n, n); s.radius = n / 2048;   // 작게 잡아도 번지는 폭은 같게
+  const d = rt.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType);
+  d.format = THREE.DepthFormat; d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter;
+}
 scene.add(key, key.target);
 const fill = new THREE.DirectionalLight(0xdfe6ff, +(QS.get('fill') || 0.3));
 fill.position.set(0.8, 0.2, 0.3);
@@ -997,7 +1013,7 @@ function setWall(id) {
   id = def.id;
   skillFx?.clear();
   if (wall) { fx.clearPowerImpact?.(); fx.persist(); wall.dispose(); }
-  wall = createWall(id, { scene, renderer, fx, sfx, G, WALL_D, anat: ANAT, fists, lightPool, contactOf: (s) => poses(s, arms[s]).contact });
+  wall = createWall(id, { scene, renderer, fx, sfx, G, WALL_D, anat: ANAT, fists, lightPool, view: bakeView, contactOf: (s) => poses(s, arms[s]).contact });
   G.wall = id;
   if (id === 'paper' && arms.L && arms.R) ensurePaperHands();
   if (wall.def.paper) { wall.onTear = onPaperTorn; wall.autoRenew = !!G.cleared; }
@@ -1009,6 +1025,8 @@ function setWall(id) {
   sfx.ambience(id);
   if (ui) ui.hud(mode === 'play');
 }
+// 벽 무늬를 구울 때 맞출 화면
+function bakeView() { return { fov: baseFov, aspect: camera.aspect, h: canvas.height, touch: TOUCH }; }
 
 // ------------------------------------------------------------------ 입력
 const fists = {};
@@ -1125,9 +1143,27 @@ function showHint(id) {
 }
 
 // ------------------------------------------------------------------ 크기
+// 캔버스 크기를 바꾸면 브라우저가 화면 버퍼를 통째로 버리고 새로 만든다. 약한 폰은 치는 도중에 그러면 그래픽이 꺼진다.
+// 그래서 한 번 잡은 캔버스는 그대로 두고, 줄여야 할 때는 왼쪽 아래 한쪽에만 그려서 화면에 꽉 차게 늘려 보여 준다.
+let sub = 1;                         // 캔버스 가운데 실제로 그리는 비율
+const view = { w: 1, h: 1 };         // 그 크기(점)
+function applyView() {
+  const W = canvas.width, H = canvas.height, asp = innerWidth / Math.max(1, innerHeight);
+  // 지금 창 비율로 캔버스에 들어가는 가장 큰 칸
+  let w = W, h = W / asp;
+  if (Math.abs(h - H) < 2) h = H; else if (h > H) { h = H; w = H * asp; }
+  view.w = w = Math.max(16, Math.min(W, Math.round(w * sub))); view.h = h = Math.max(16, Math.min(H, Math.round(h * sub)));
+  const full = w === W && h === H;
+  renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.setScissorTest(!full);
+  // 맨 끝 한 줄은 안 그린 자리와 섞여 보일 수 있어 화면 밖으로 뺀다
+  canvas.style.transform = full ? '' : `scale(${w === W ? 1 : W / (w - 1)},${h === H ? 1 : H / (h - 1)})`;
+}
 function resize() {
-  const w = innerWidth, h = innerHeight;
-  renderer.setSize(w, h, false);
+  const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight), W = Math.floor(w * pr), H = Math.floor(h * pr);
+  // 폰에서 주소창이 들락거려 세로만 조금 달라진 것이면 캔버스는 그대로 쓴다
+  const same = canvas.width === W && (canvas.height === H || (TOUCH && H < canvas.height * 1.15 && H > canvas.height * 0.7));
+  if (!same) renderer.setSize(W, H, false);
+  applyView();
   camera.aspect = w / h;
   layout.portrait = w / h < 0.9;
   baseFov = layout.portrait ? 74 : 58;
@@ -1135,30 +1171,79 @@ function resize() {
   camera.updateProjectionMatrix();
   camera.position.set(0, 0, 0);
   camera.lookAt(0, -0.075, -1);
+  if (!lost) wall?.rebake();
 }
 window.addEventListener('resize', resize);
+
+// 느린 기기면 그리는 칸을 줄인다(장과 장 사이가 가운데값으로 26ms를 넘으면)
+const SLOW = 0.026, AIM = 0.019;
+let gaps = [], gapSum = 0, longs = 0, tried = null, settled = false, smooths = 0;
+function adapt(raw) {
+  if (settled || mode !== 'play') return;
+  // 어쩌다 한 번 걸린 긴 장은 빼고, 잇달아 길면 정말 느린 것이다
+  if (raw > 0.12) { if (++longs < 4) return; raw = Math.min(raw, 0.4); } else longs = 0;
+  gaps.push(raw); gapSum += raw;
+  if (gapSum < 1.2 || gaps.length < 8) return;
+  const med = gaps.sort((a, b) => a - b)[gaps.length >> 1], min = PR_MIN / pr;
+  gaps = []; gapSum = 0;
+  // 한동안 잘 돌면 지금 크기를 적어 둔다. 다음에는 여기서 조금 더 크게 시작한다
+  if (med <= SLOW) { tried = null; if (++smooths === 8 && pr < PR_MAX) keepScreen(); return; }
+  smooths = 0;
+  if (tried && sub <= Math.max(min, tried.sub * 0.6) && med > tried.med * 0.9) {
+    // 많이 줄였는데도 그대로면 그리는 양 탓이 아니다(절전으로 1초에 30장만 내보내는 폰 등). 되돌리고 그만둔다
+    sub = tried.sub; settled = true;
+  } else if (sub > min) {
+    tried ||= { sub, med };
+    sub = Math.max(min, Math.min(sub - 0.08, sub * Math.sqrt(AIM / med)));
+  } else return;
+  applyView(); keepScreen();
+}
+function keepScreen() { try { localStorage.setItem(SCREEN_KEY, (pr * sub / PR_MAX).toFixed(3)); } catch (e) {} }
+
+// ------------------------------------------------------------------ 그래픽이 꺼졌다 켜질 때
+let lost = false, readyAt = Infinity, seenAt = -1e9;   // readyAt: 다 불러온 때, seenAt: 다른 앱에 갔다가 돌아온 때
+document.addEventListener('visibilitychange', () => { if (!document.hidden) seenAt = performance.now(); });
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();                // 이래야 브라우저가 되살려 준다
+  if (!lost) {
+    lost = true;
+    cancelAllInputs(); sfx?.suspend();
+    // 보고 있던 중에 꺼졌으면 이 기기에 버거웠던 것이다. 꺼져 있는 동안 캔버스를 줄여 두고 더 가볍게 돌아온다
+    if (!document.hidden && performance.now() - seenAt > 3000 && (mode !== 'title' || readyAt === Infinity)) { pr = Math.max(PR_MIN, pr * sub * 0.75); sub = 1; keepScreen(); resize(); }
+  }
+  screenLost(keepRound);
+});
+canvas.addEventListener('webglcontextrestored', async () => {
+  screenReturning();
+  // GPU에만 있던 그림을 다시 만든다
+  bakeEnv(); applyView(); wall?.rebake(true);
+  // 재질을 다 준비한 뒤에 이어 간다
+  try { await Promise.race([renderer.compileAsync(scene, camera), new Promise((ok) => setTimeout(ok, 8000))]); } catch (e) {}
+  if (renderer.getContext().isContextLost()) return;   // 그사이 또 꺼졌으면 다음에 돌아올 때 마저 한다
+  lost = false; last = performance.now();
+  gaps = []; gapSum = 0; longs = 0; tried = null; settled = false;
+  if (readyAt < Infinity) { render(); screenBack(); }
+  comeBack();
+});
+// 지금 판을 저장하고, 페이지를 다시 열었을 때 이어 할 자리를 돌려준다
+function keepRound() {
+  if (mode === 'play' && round && !round.ended) {
+    for (const s of ['L', 'R']) G.arms[s] = armSnapshot(arms[s]);
+    fx.persist(); save();
+  }
+  return mode === 'play' || mode === 'shop' ? mode : null;
+}
 
 // ------------------------------------------------------------------ 루프
 let last = performance.now();
 const _pos = new THREE.Object3D();
 let manual = false;
-// 느린 기기면 해상도를 조금씩 낮춤(판 중에 프레임 중앙값이 26ms를 넘으면)
-const PR_MAX = Math.min(window.devicePixelRatio || 1, 2);
-let pr = PR_MAX, ftBuf = [], ftT = 0;
-function adaptRes(raw) {
-  if (mode !== 'play' || raw > 0.12) return;
-  ftBuf.push(raw); if (ftBuf.length > 90) ftBuf.shift();
-  ftT += raw;
-  if (ftT < 1.2 || ftBuf.length < 40) return;
-  ftT = 0;
-  const med = ftBuf.slice().sort((a, b) => a - b)[Math.floor(ftBuf.length / 2)];
-  if (med > 0.026 && pr > 0.75) { pr = Math.max(0.75, pr - 0.25); renderer.setPixelRatio(pr); resize(); ftBuf = []; }
-}
 function frame(nowMs) {
   requestAnimationFrame(frame);
-  if (manual || languageDialog.open) { last = nowMs; return; }
+  // 제목 화면은 3D를 다 가리므로 덮인 뒤에는 그리지 않는다(시작을 누르면 actions.start가 먼저 한 장 그린다)
+  if (manual || lost || languageDialog.open || (mode === 'title' && nowMs - readyAt > 1000)) { last = nowMs; return; }
   const raw = Math.max(0, (nowMs - last) / 1000);
-  adaptRes(raw);
+  adapt(raw);
   last = nowMs;
   advance(Math.min(0.05, raw));
   render();
@@ -1231,7 +1316,6 @@ function step(dt, rdt = dt) {
 function now() { return time; }
 
 let freeCam = null;   // 디버그: {p, t}
-const _dbs = new THREE.Vector2();
 function render() {
   camera.position.set(0, 0, 0);
   camera.lookAt(0, -0.075, -1);
@@ -1258,7 +1342,7 @@ function render() {
   const fov = baseFov + cam.fov.x - (skillFx ? skillFx.zoom * 7 : 0);
   if (Math.abs(fov - camera.fov) > 1e-4) { camera.fov = fov; camera.updateProjectionMatrix(); }
   // 입자 크기: 화면 높이(픽셀)와 시야각에 맞춤 — 세로 폰 화면(배율 2)에서 예전과 같은 크기
-  PUFF_SCALE.value = renderer.getDrawingBufferSize(_dbs).y / (2 * Math.tan(camera.fov * D2R / 2)) / 1120;
+  PUFF_SCALE.value = view.h / (2 * Math.tan(camera.fov * D2R / 2)) / 1120;
   if (freeCam) { camera.position.copy(freeCam.p); camera.lookAt(freeCam.t); }
   renderer.clear();
   renderer.render(scene, camera);
@@ -1277,7 +1361,7 @@ async function boot() {
     G.arms = { L: { I: 0 }, R: { I: 0 } };
     G.seenHints = Object.assign({}, G.seenHints, { controls: true });
   }
-  assets = await loadArmAssets();
+  assets = await loadArmAssets(QS.has('arm') ? QS.get('arm') === 'lite' : TOUCH);
   initAnatomy(assets.header);
   fx = new FX(scene, renderer, G, lightPool);
   fx.anat = ANAT;
@@ -1358,7 +1442,12 @@ async function boot() {
     nav.addEventListener('pointerup', (e) => e.stopPropagation());
     nav.append(prev, select, next); document.body.appendChild(nav);
   }
-  document.body.classList.add('loaded');
+  // 그래픽이 꺼져서 다시 열렸으면 제목을 건너뛰고 하던 자리로
+  const spot = opened();
+  if (spot === 'play') actions.start();
+  else if (spot === 'shop') { mode = 'shop'; ui.hidePanels(); ui.showShop(round); }
+  readyAt = performance.now();
+  if (!lost) screenBack();
 }
 
 // 처음 나올 때 멈칫하지 않게 재질을 미리 컴파일
@@ -1534,7 +1623,7 @@ function tick(dt, n = 1, draw = true) {
   for (let i = 0; i < n; i++) advance(dt);
   if (draw) render();
 }
-window.__cg = { tick, setManual(v) { manual = v; }, G, arms, fists, get wall() { return wall; }, actions, setWall, press: pressSide, get mode() { return mode; }, set mode(v) { mode = v; }, step, newRound, get round() { return round; }, addEndure, goal, familiarity, freshHands, OPEN_SPAN, HANDS_SPAN, poses, camera, scene, renderer, set freeCam(v) { freeCam = v ? { p: new THREE.Vector3(...v.p), t: new THREE.Vector3(...v.t) } : null; }, THREE, SEG, get ANAT() { return ANAT; }, get fx() { return fx; }, get sfx() { return sfx; }, cam, get hitstop() { return hitstop; }, get skillFx() { return skillFx; }, get time() { return time; } };
+window.__cg = { tick, setManual(v) { manual = v; }, G, arms, fists, get wall() { return wall; }, actions, setWall, press: pressSide, get mode() { return mode; }, set mode(v) { mode = v; }, step, newRound, get round() { return round; }, addEndure, goal, familiarity, freshHands, OPEN_SPAN, HANDS_SPAN, poses, camera, scene, renderer, set freeCam(v) { freeCam = v ? { p: new THREE.Vector3(...v.p), t: new THREE.Vector3(...v.t) } : null; }, THREE, SEG, get ANAT() { return ANAT; }, get fx() { return fx; }, get sfx() { return sfx; }, cam, get hitstop() { return hitstop; }, view, get sub() { return sub; }, set sub(v) { sub = v; applyView(); }, get lost() { return lost; }, get skillFx() { return skillFx; }, get time() { return time; } };
 
 boot().catch(showLoadError);
 
